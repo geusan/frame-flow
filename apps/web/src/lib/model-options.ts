@@ -1,6 +1,14 @@
+import type { ModelRecord } from "./api";
+
 export interface ModelOption {
   value: string;
   label: string;
+}
+
+export function registryModelOptions(models: ModelRecord[], provider: string, modalities: string[]): ModelOption[] {
+  return models
+    .filter((model) => model.enabled !== false && model.logical_alias.startsWith(`${provider}.`) && modalities.includes(model.modality))
+    .map((model) => ({ value: model.logical_alias, label: model.exact_model_id || model.logical_alias }));
 }
 
 export const googleTextModelOptions: ModelOption[] = [

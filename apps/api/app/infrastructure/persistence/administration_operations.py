@@ -6,7 +6,6 @@ from typing import Any, Callable
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ... import providers as provider_catalog
 from ...contexts.administration.application import (
     FontRegistrationCommand,
     FontUpdateCommand,
@@ -18,6 +17,7 @@ from ...contexts.administration.domain import (
     AdministrationPayloadTooLargeError,
     AdministrationUnsupportedMediaError,
     AdministrationValidationError,
+    AdministrationUnavailableError,
 )
 from ...database import (
     ArtifactRecord,
@@ -53,14 +53,6 @@ from ...provider_settings import (
     provider_is_configured,
     provider_settings_payload,
     update_provider_settings,
-)
-from ...providers import (
-    FAL_MODEL_REGISTRY,
-    LOCAL_SUBSCRIPTION_MODEL_REGISTRY,
-    MODEL_REGISTRY,
-    OPENAI_MODEL_REGISTRY,
-    XAI_MODEL_REGISTRY,
-    model_id_for_alias,
 )
 from ...service import audit
 from ...storage import get_storage
@@ -205,133 +197,82 @@ class SqlAlchemyAdministrationOperations:
         return usage.get(alias, {"usage_count": 0, "recorded_cost_usd": 0.0, "last_used_at": None})
 
     def list_models(self) -> list[dict[str, Any]]:
+        from ...model_catalog import catalog_rows
         with self._session_factory() as db:
             usage = self._usage(db)
-            google = get_provider_record(db, "google")
-            google_config = dict(google.configuration or {}) if google else {}
-            google_ready = bool(google and provider_is_configured(google))
-            project = google_config.get("project_id") or None
-            location = str(google_config.get("location") or "us-central1")
-            speech_location = str(google_config.get("speech_location") or "us")
-            rows = [
-                {
-                    "logical_alias": alias,
-                    "exact_model_id": model_id_for_alias(alias) or model_id,
-                    "provider": "Google",
-                    "modality": alias.split(".")[1],
-                    "region": speech_location if ".stt." in alias else "global" if alias in {"google.tts.latest", "google.video.omni.vertex"} else location,
-                    "status": "active" if google_ready else "disabled",
-                    "configured": google_ready,
-                    "configuration": project or "Google Service Account is not configured",
-                    **self._usage_for(usage, alias),
-                }
-                for alias, model_id in MODEL_REGISTRY.items()
-                if alias != "google.video.omni"
-            ]
-            rows.append({
-                "logical_alias": "google.localization.pipeline",
-                "exact_model_id": "chirp_3 + gemini-3.1-pro-preview + gemini-2.5-flash-tts",
-                "provider": "Google",
-                "modality": "video",
-                "region": f"{speech_location} / {location}",
-                "status": "active" if google_ready else "disabled",
-                "configured": google_ready,
-                "configuration": project or "Google Service Account is not configured",
-                **self._usage_for(usage, "google.localization.pipeline"),
-            })
-
-            openai = get_provider_record(db, "openai")
-            openai_auth = provider_auth_method_key(openai) if openai else "api_key"
-            openai_ready = bool(openai and openai_auth == "api_key" and provider_is_configured(openai))
-            rows.extend(self._model_rows(
-                OPENAI_MODEL_REGISTRY,
-                usage,
-                provider="OpenAI",
-                region="OpenAI API",
-                configured=openai_ready,
-                ready_message="OPENAI_API_KEY configured",
-                missing_message="OPENAI_API_KEY is not set",
-            ))
-
-            chatgpt_ready = bool(openai and openai_auth == "chatgpt_oauth" and provider_is_configured(openai))
-            claude = get_provider_record(db, "claude")
-            claude_ready = bool(claude and provider_auth_method_key(claude) == "setup_token" and provider_is_configured(claude))
-            for alias, model_id in LOCAL_SUBSCRIPTION_MODEL_REGISTRY.items():
-                chatgpt = alias.startswith("chatgpt.")
-                ready = chatgpt_ready if chatgpt else claude_ready
+            settings = {key: get_provider_record(db, key) for key in PROVIDER_DEFINITIONS}
+            rows = []
+            for model in catalog_rows(db):
+                key = model.provider_key
+                setting = settings.get("openai" if key == "chatgpt" else key)
+                auth = provider_auth_method_key(setting) if setting else None
+                configured = bool(setting and provider_is_configured(setting))
+                if key == "openai":
+                    configured = configured and auth == "api_key"
+                elif key == "chatgpt":
+                    configured = configured and auth == "chatgpt_oauth"
+                elif key == "claude":
+                    configured = configured and auth == "setup_token"
+                definition = PROVIDER_DEFINITIONS.get(key)
+                label = {"google": "Google", "openai": "OpenAI", "chatgpt": "ChatGPT Subscription", "claude": "Claude Code", "fal": "fal.ai"}.get(key, definition.label if definition else key)
+                region = "Local Codex CLI" if key == "chatgpt" else "Local Claude Code CLI" if key == "claude" else f"{label} API"
+                configuration = f"{label} configured" if configured else f"{label} is not configured"
+                if key == "google":
+                    config = dict(setting.configuration or {}) if setting else {}
+                    region = str(config.get("speech_location") or "us") if model.modality == "stt" else "global" if model.logical_alias in {"google.tts.latest", "google.video.omni.vertex"} else str(config.get("location") or "us-central1")
+                    configuration = config.get("project_id") or "Google Service Account is not configured"
+                    if model.logical_alias == "google.video.omni":
+                        continue  # Existing compatibility alias, hidden from new selections.
                 rows.append({
-                    "logical_alias": alias,
-                    "exact_model_id": model_id,
-                    "provider": "ChatGPT Subscription" if chatgpt else "Claude Code",
-                    "modality": "text",
-                    "region": "Local Codex CLI" if chatgpt else "Local Claude Code CLI",
-                    "status": "active" if ready else "disabled",
-                    "configured": ready,
-                    "configuration": "Codex ChatGPT login ready" if chatgpt and ready else "Codex ChatGPT login is not ready" if chatgpt else "Claude Code setup token ready" if ready else "Claude Code setup token is not ready",
-                    **self._usage_for(usage, alias),
+                    "logical_alias": model.logical_alias, "exact_model_id": model.exact_model_id,
+                    "provider": label, "provider_key": key, "modality": model.modality,
+                    "region": region, "configured": configured, "configuration": configuration,
+                    "enabled": model.enabled, "source": model.source,
+                    "status": "active" if model.enabled and configured else "disabled",
+                    **self._usage_for(usage, model.logical_alias),
                 })
-
-            rows.extend(self._configured_registry_rows(db, XAI_MODEL_REGISTRY, usage, "xai", "xAI", "xAI Responses API", "XAI_API_KEY configured", "XAI_API_KEY is not set"))
-            rows.extend(self._configured_registry_rows(db, FAL_MODEL_REGISTRY, usage, "fal", "fal.ai", "fal Queue API", "FAL_KEY configured", "FAL_KEY is not set"))
-            rows.extend(self._configured_registry_rows(db, provider_catalog.ELEVENLABS_MODEL_REGISTRY, usage, "elevenlabs", "ElevenLabs", "ElevenLabs API", "ELEVENLABS_API_KEY configured", "ELEVENLABS_API_KEY is not set"))
-            rows.extend(self._configured_registry_rows(db, provider_catalog.MINIMAX_MODEL_REGISTRY, usage, "minimax", "MiniMax", "MiniMax Video V2 API", "MINIMAX_API_KEY configured", "MINIMAX_API_KEY is not set"))
-            tripo_models = getattr(provider_catalog, "TRIPO_MODEL_REGISTRY", {})
-            if tripo_models:
-                rows.extend(self._configured_registry_rows(db, tripo_models, usage, "tripo", "Tripo", "Tripo API v3", "TRIPO_API_KEY configured", "TRIPO_API_KEY is not set", modality=lambda alias: "3d" if ".3d." in alias else "rig"))
             return rows
 
-    def _configured_registry_rows(
-        self,
-        db: Session,
-        registry: dict[str, str],
-        usage: dict[str, dict[str, Any]],
-        provider_key: str,
-        provider: str,
-        region: str,
-        ready_message: str,
-        missing_message: str,
-        *,
-        modality: Callable[[str], str] | None = None,
-    ) -> list[dict[str, Any]]:
-        settings = get_provider_record(db, provider_key)
-        configured = bool(settings and provider_is_configured(settings))
-        return self._model_rows(
-            registry,
-            usage,
-            provider=provider,
-            region=region,
-            configured=configured,
-            ready_message=ready_message,
-            missing_message=missing_message,
-            modality=modality,
-        )
+    def register_model(self, values: dict[str, Any]) -> dict[str, Any]:
+        from ...model_catalog import register_model
+        try:
+            with self._session_factory() as db:
+                record = register_model(db, values)
+                audit(db, "model.registered", record.logical_alias, {"exact_model_id": record.exact_model_id})
+                db.commit()
+        except ValueError as exc:
+            raise AdministrationValidationError(str(exc)) from exc
+        return next(row for row in self.list_models() if row["logical_alias"] == values["logical_alias"])
 
-    def _model_rows(
-        self,
-        registry: dict[str, str],
-        usage: dict[str, dict[str, Any]],
-        *,
-        provider: str,
-        region: str,
-        configured: bool,
-        ready_message: str,
-        missing_message: str,
-        modality: Callable[[str], str] | None = None,
-    ) -> list[dict[str, Any]]:
-        return [
-            {
-                "logical_alias": alias,
-                "exact_model_id": model_id,
-                "provider": provider,
-                "modality": modality(alias) if modality else alias.split(".")[1],
-                "region": region,
-                "status": "active" if configured else "disabled",
-                "configured": configured,
-                "configuration": ready_message if configured else missing_message,
-                **self._usage_for(usage, alias),
-            }
-            for alias, model_id in registry.items()
-        ]
+    def set_model_enabled(self, alias: str, enabled: bool) -> dict[str, Any]:
+        from ...database import ModelCatalogRecord
+        with self._session_factory() as db:
+            row = db.get(ModelCatalogRecord, alias)
+            if row is None:
+                raise AdministrationNotFoundError("Model alias was not found")
+            row.enabled = enabled
+            audit(db, "model.enabled" if enabled else "model.disabled", alias, {})
+            db.commit()
+        return {"logical_alias": alias, "enabled": enabled}
+
+    def sync_openai_models(self) -> dict[str, Any]:
+        from openai import OpenAIError
+        from ...model_catalog import sync_openai_models
+        from ...providers_openai import get_openai_generation_services
+        with self._session_factory() as db:
+            setting = get_provider_record(db, "openai")
+            if not setting or provider_auth_method_key(setting) != "api_key" or not provider_is_configured(setting):
+                raise AdministrationValidationError("Configure an OpenAI API key before syncing models")
+        try:
+            client = get_openai_generation_services().client.with_options(timeout=30, max_retries=0)
+            model_ids = [model.id for model in client.models.list()]
+        except OpenAIError as exc:
+            raise AdministrationUnavailableError("OpenAI model sync failed; check provider credentials and connection") from exc
+        with self._session_factory() as db:
+            result = sync_openai_models(db, model_ids)
+            audit(db, "models.synced", "openai", result)
+            db.commit()
+        return result
 
     def list_skills(self, include_disabled: bool) -> list[dict[str, Any]]:
         with self._session_factory() as db:

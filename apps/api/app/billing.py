@@ -258,6 +258,8 @@ def call_with_cost(provider: str, operation: str, call: Callable, *, _cost_conte
     if provider == "openai" and base_url is not None and type(base_url).__module__ in {"httpx", "httpx._urls"}:
         context.setdefault("custom_endpoint", str(base_url).rstrip("/") != "https://api.openai.com/v1")
     context.setdefault("service_tier", kwargs.get("service_tier", "default"))
+    if "prompt_cache_retention" in kwargs:
+        context.setdefault("prompt_cache_retention", kwargs["prompt_cache_retention"])
     charge = ProviderCall(provider, operation, model, context=context)
     try:
         response = call(**kwargs)

@@ -54,6 +54,9 @@ export interface ModelRecord {
   logical_alias: string;
   exact_model_id: string;
   provider: string;
+  provider_key: string;
+  enabled: boolean;
+  source: string;
   modality: string;
   region: string;
   status: "active" | "disabled";
@@ -813,6 +816,9 @@ export const frameflowApi = {
   listWorkflowRuns: () => request<WorkflowRunRecord[]>("/workflow-runs"),
   listCosts: (ownerId: string, offset = 0) => request<ProviderCostRecord[]>(`/costs?${new URLSearchParams({ owner_id: ownerId, limit: "100", offset: String(offset) })}`),
   listModels: () => request<ModelRecord[]>("/models"),
+  registerModel: (model: { logical_alias: string; exact_model_id: string; provider_key: string; modality: string }) => request<ModelRecord>("/models", { method: "POST", body: JSON.stringify(model) }),
+  setModelEnabled: (alias: string, enabled: boolean) => request<{ logical_alias: string; enabled: boolean }>(`/models/${encodeURIComponent(alias)}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
+  syncOpenAIModels: () => request<{ added: string[]; skipped: string[]; discovered: number }>("/models/sync/openai", { method: "POST" }),
   listFonts: (includeRetired = false) => request<RegisteredFont[]>(`/fonts${includeRetired ? "?include_retired=true" : ""}`),
   searchNoonnuFonts: (query: string, page = 1, signal?: AbortSignal) => request<NoonnuFontSearchResult>(`/fonts/noonnu?${new URLSearchParams({ q: query, page: String(page) })}`, { signal }),
   getNoonnuFont: (fontId: number, signal?: AbortSignal) => request<NoonnuFontDetail>(`/fonts/noonnu/${fontId}`, { signal }),

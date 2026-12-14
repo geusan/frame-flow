@@ -60,8 +60,13 @@ os.environ["REFERENCE_AUDIO_SEPARATOR"] = "fixture"
 import pytest
 from fastapi.testclient import TestClient
 
-from app.database import Base, engine
+from app.database import Base, engine, create_all
 from app.main import app
+
+
+@pytest.fixture(scope="session", autouse=True)
+def model_catalog_database():
+    create_all()
 
 
 @pytest.fixture()

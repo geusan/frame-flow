@@ -18,7 +18,8 @@
     "test:workflow-contract": "node --experimental-strip-types scripts/test-workflow-contract.mjs",
     "test:workflow-runner": "node --experimental-strip-types scripts/test-workflow-runner.mjs",
     "test:artifact-source": "node --experimental-strip-types scripts/test-artifact-source.mjs",
-    "test:cost": "node --experimental-strip-types scripts/test-cost.mjs"
+    "test:cost": "node --experimental-strip-types scripts/test-cost.mjs",
+    "test:models": "node --experimental-strip-types scripts/test-model-options.mjs"
   },
   "dependencies": {
     "@google/model-viewer": "4.3.1",

@@ -107,6 +107,9 @@ GENERATION_OPERATIONS = {
 }
 
 SETTINGS_OPERATIONS = {
+    ("POST", "/models"),
+    ("PATCH", "/models/{alias}"),
+    ("POST", "/models/sync/openai"),
     ("GET", "/settings/providers"),
     ("PUT", "/settings/providers/{provider}"),
     ("GET", "/settings/storage"),

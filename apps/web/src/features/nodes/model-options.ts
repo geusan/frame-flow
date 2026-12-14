@@ -16,10 +16,11 @@ export function providerForModelAlias(alias?: string): ProviderName | undefined 
 }
 
 export function modelOptionsForDefinition(definition: NodeDefinitionRecord | undefined, models: ModelRecord[], currentModelAlias?: string): NodeModelOption[] {
-  if (!definition || definition.execution.kind !== "provider") return [];
+  if (!definition || !["provider", "composite"].includes(definition.execution.kind)) return [];
+  if (definition.execution.kind === "composite" && !definition.execution.model_families.length) return [];
   const families = definition.execution.model_families.length ? definition.execution.model_families : [definition.execution.model_alias];
   const compatible = models
-    .filter((model) => families.some((family) => model.logical_alias.startsWith(family)))
+    .filter((model) => model.enabled !== false && families.some((family) => model.logical_alias.startsWith(family)))
     .map((model) => ({
       value: model.logical_alias,
       label: model.exact_model_id || model.logical_alias,

@@ -11,6 +11,7 @@ from typing import Any
 from openai import OpenAI
 
 from .providers import OPENAI_MODEL_REGISTRY
+from .model_catalog import model_properties
 from .providers_generation import (
     CharacterGenerationResult,
     CharacterImageAsset,
@@ -117,7 +118,7 @@ class OpenAIGenerationServices:
             "model": exact_model,
             "prompt": prompt,
             "n": max(1, min(4, count)),
-            "size": _image_size(aspect_ratio, exact_model),
+            "size": _image_size(aspect_ratio, custom_size=bool(model_properties(logical_model).get("custom_image_size"))),
             "quality": quality,
             "output_format": "png",
         }
@@ -213,8 +214,8 @@ class OpenAIGenerationServices:
         return audio, request_id, exact_model
 
 
-def _image_size(aspect_ratio: str, exact_model: str = "") -> str:
-    if exact_model == "gpt-image-2" or exact_model.startswith(("gpt-image-2-", "gpt-image-2.5-")):
+def _image_size(aspect_ratio: str, *, custom_size: bool = False) -> str:
+    if custom_size:
         return {"9:16": "1152x2048", "16:9": "2048x1152", "4:5": "1024x1280", "1:1": "1024x1024"}.get(aspect_ratio, "1024x1536")
     if aspect_ratio == "16:9":
         return "1536x1024"

@@ -22,19 +22,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { frameflowApi, type ArtifactLineageGraph, type ArtifactListItem, type CapturedFrameArtifact, type SceneSearchCandidate, type SceneSearchResult } from "@/lib/api";
-import { qualifiedGoogleTextModelOptions } from "@/lib/model-options";
+import { registryModelOptions } from "@/lib/model-options";
+import { useModelRegistry } from "@/lib/use-model-registry";
 
 type AssetTab = "images" | "videos";
 type SceneSearchProvider = "google" | "openai";
-
-const sceneSearchModels: Record<SceneSearchProvider, Array<{ value: string; label: string }>> = {
-  google: qualifiedGoogleTextModelOptions,
-  openai: [
-    { value: "openai.text.fast", label: "GPT-5.6 Luna" },
-    { value: "openai.text.quality", label: "GPT-5.6 Terra" },
-    { value: "openai.chat.latest", label: "ChatGPT Latest" },
-  ],
-};
 
 function isVideo(asset: ArtifactListItem): boolean {
   return asset.type === "Video" || asset.type === "FinalVideo";
@@ -191,6 +183,11 @@ function AssetLineageDrawer({ asset, onClose }: { asset: ArtifactListItem; onClo
 }
 
 function SceneSearchDialog({ asset, onClose, onCaptured }: { asset: ArtifactListItem; onClose: () => void; onCaptured: (captured: CapturedFrameArtifact) => void }) {
+  const { models, error: modelsError } = useModelRegistry();
+  const sceneSearchModels = {
+    google: registryModelOptions(models, "google", ["text"]),
+    openai: registryModelOptions(models, "openai", ["text", "chat"]),
+  };
   const videoRef = useRef<VideoPlayerHandle>(null);
   const videoStageRef = useRef<HTMLDivElement>(null);
   const [prompt, setPrompt] = useState("");
@@ -232,7 +229,7 @@ function SceneSearchDialog({ asset, onClose, onCaptured }: { asset: ArtifactList
   }, [videoDimensions]);
 
   const searchScenes = async () => {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || !sceneSearchModels[provider].some((model) => model.value === modelAlias)) return;
     setSearching(true);
     setError(null);
     try {
@@ -314,14 +311,14 @@ function SceneSearchDialog({ asset, onClose, onCaptured }: { asset: ArtifactList
             <div><span><Sparkles size={14} /> Prompt scene search</span><small>Describe a visual moment</small></div>
             <form onSubmit={(event) => { event.preventDefault(); void searchScenes(); }}>
               <label><Search size={14} /><input value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="예: 인물이 카메라를 바라보는 장면" autoFocus /></label>
-              <Button type="submit" disabled={searching || !prompt.trim()}>{searching ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}{searching ? "Searching…" : "Search"}</Button>
+              <Button type="submit" disabled={searching || !prompt.trim() || !sceneSearchModels[provider].some((model) => model.value === modelAlias)}>{searching ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}{searching ? "Searching…" : "Search"}</Button>
             </form>
             <div className="scene-search-model-settings">
-              <label><span>Provider</span><select value={provider} onChange={(event) => { const nextProvider = event.target.value as SceneSearchProvider; setProvider(nextProvider); setModelAlias(sceneSearchModels[nextProvider][0].value); setResult(null); setSelected(null); }}><option value="google">Google</option><option value="openai">OpenAI</option></select></label>
-              <label><span>Model</span><select value={modelAlias} onChange={(event) => { setModelAlias(event.target.value); setResult(null); setSelected(null); }}>{sceneSearchModels[provider].map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}</select></label>
+              <label><span>Provider</span><select value={provider} disabled={!models.length} onChange={(event) => { const nextProvider = event.target.value as SceneSearchProvider; setProvider(nextProvider); setModelAlias(sceneSearchModels[nextProvider][0]?.value ?? ""); setResult(null); setSelected(null); }}><option value="google">Google</option><option value="openai">OpenAI</option></select></label>
+              <label><span>Model</span><select value={modelAlias} disabled={!sceneSearchModels[provider].length} onChange={(event) => { setModelAlias(event.target.value); setResult(null); setSelected(null); }}>{!sceneSearchModels[provider].length && <option value={modelAlias}>{modelsError ? "Models unavailable" : "Loading models…"}</option>}{sceneSearchModels[provider].map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}</select></label>
             </div>
             {result && <div className="scene-search-provider"><span>{result.provider} · {result.model_alias} → {result.exact_model_id}</span><code>{result.provider_request_id}</code></div>}
-            {error && <div className="scene-search-error">{error}</div>}
+            {(error || modelsError) && <div className="scene-search-error">{error || modelsError}</div>}
           </section>
           <div className="scene-search-results">
             <div><strong>Scene candidates</strong><small>{result ? `${result.candidates.length} matches` : "프롬프트를 입력해 장면을 검색하세요"}</small></div>

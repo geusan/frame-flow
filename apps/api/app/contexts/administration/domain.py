@@ -24,3 +24,7 @@ class AdministrationPayloadTooLargeError(AdministrationError):
 
 class AdministrationUpstreamError(AdministrationError):
     pass
+
+
+class AdministrationUnavailableError(AdministrationError):
+    pass

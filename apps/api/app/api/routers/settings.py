@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ...contexts.administration.application import AdministrationApplication, ProviderSettingsCommand
-from ...contexts.administration.domain import AdministrationNotFoundError, AdministrationValidationError
+from ...contexts.administration.domain import AdministrationNotFoundError, AdministrationValidationError, AdministrationUnavailableError
 from ...domain import ProviderSettingsUpdateRequest
 from ..dependencies import get_administration_application
 
@@ -19,6 +19,8 @@ def _raise_settings_error(exc: Exception) -> NoReturn:
         raise HTTPException(404, str(exc)) from exc
     if isinstance(exc, AdministrationValidationError):
         raise HTTPException(422, str(exc)) from exc
+    if isinstance(exc, AdministrationUnavailableError):
+        raise HTTPException(502, str(exc)) from exc
     raise exc
 
 
@@ -57,6 +59,42 @@ def list_models(
 class StorageProfileRequest(BaseModel):
     values: dict[str, Any]
     base_profile_id: str | None = None
+
+
+class ModelRegistrationRequest(BaseModel):
+    logical_alias: str = Field(max_length=128, pattern=r"^[a-z][a-z0-9_.-]+$")
+    exact_model_id: str = Field(max_length=255, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.:/-]+$")
+    provider_key: Literal["openai", "google", "chatgpt", "claude", "xai", "fal", "tripo", "elevenlabs", "minimax"]
+    modality: Literal["text", "chat", "image", "video", "tts", "stt", "training", "3d", "rig", "audio"]
+    enabled: bool = True
+
+
+class ModelEnabledRequest(BaseModel):
+    enabled: bool
+
+
+@router.post("/models", status_code=201)
+def register_model(payload: ModelRegistrationRequest, application: AdministrationApplication = Depends(get_administration_application)) -> dict[str, Any]:
+    try:
+        return application.register_model(payload.model_dump())
+    except Exception as exc:
+        _raise_settings_error(exc)
+
+
+@router.patch("/models/{alias}")
+def set_model_enabled(alias: str, payload: ModelEnabledRequest, application: AdministrationApplication = Depends(get_administration_application)) -> dict[str, Any]:
+    try:
+        return application.set_model_enabled(alias, payload.enabled)
+    except Exception as exc:
+        _raise_settings_error(exc)
+
+
+@router.post("/models/sync/openai")
+def sync_openai_models(application: AdministrationApplication = Depends(get_administration_application)) -> dict[str, Any]:
+    try:
+        return application.sync_openai_models()
+    except Exception as exc:
+        _raise_settings_error(exc)
 
 
 class StorageMigrationRequest(BaseModel):

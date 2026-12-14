@@ -61,7 +61,11 @@ def test_claude_auth_status_injects_setup_token(monkeypatch):
     assert "ANTHROPIC_API_KEY" not in observed["env"]
 
 
-def test_codex_execution_is_ephemeral_read_only_and_returns_last_message(monkeypatch):
+@pytest.mark.parametrize("alias,model", [
+    ("chatgpt.local.quality", "gpt-5.6-terra"),
+    *[(f"chatgpt.local.{version}", f"gpt-{version}") for version in ("6.3-astra", "6.2-astra", "6.2-sol", "6.1-terra", "6-luna")],
+])
+def test_codex_execution_is_ephemeral_read_only_and_returns_last_message(monkeypatch, alias, model):
     monkeypatch.setattr("app.local_subscription_agents._executable", lambda *_: "/usr/bin/codex")
     observed = {}
 
@@ -72,7 +76,7 @@ def test_codex_execution_is_ephemeral_read_only_and_returns_last_message(monkeyp
         return completed(args, stdout='{"type":"thread.started","thread_id":"thread_123"}\n')
 
     result = run_local_subscription_agent(
-        model_alias="chatgpt.local.quality",
+        model_alias=alias,
         prompt="Make a concise plan",
         instructions="Return only the plan.",
         timeout_seconds=60,
@@ -83,7 +87,7 @@ def test_codex_execution_is_ephemeral_read_only_and_returns_last_message(monkeyp
     assert result.provider_request_id == "thread_123"
     assert "--ephemeral" in observed["args"]
     assert observed["args"][observed["args"].index("--sandbox") + 1] == "read-only"
-    assert observed["args"][observed["args"].index("--model") + 1] == "gpt-5.6-terra"
+    assert observed["args"][observed["args"].index("--model") + 1] == model
     assert "Return only the plan." in observed["input"]
 
 

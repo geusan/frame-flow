@@ -799,3 +799,5 @@ Publish 후 Canvas는 잠그지 않는다. WorkflowVersion graph만 불변으로
 - 2026-09-27: `reference.decompose@2` adds an OpenAI-only reference analysis path (ChatGPT frames, Whisper STT, actual-audio SFX/music analysis). V1 Definition/digest remains frozen. The shared capability Executor serves Local and Temporal, Generic Inspector exposes sampling configuration, and explicit Draft migration instructions are in `docs/reference-analysis-openai.md`.
 
 - 2026-09-30: `character.generate@2` adds an OpenAI-only studio Character plan, four original references plus a generated baseline, eight studio views, and Generic Inspector. V1 story scenes/digest remain unchanged. Manual Draft migration and warnings: `docs/studio-character-generation.md`.
+
+- 2026-12-14: Provider Model Registry is now DB-owned and initialized once from a versioned fixture. Model management and OpenAI discovery update selections and shared provider dispatch without a restart; Node manifests/digests and historical snapshots remain unchanged. OpenAI text/image prices are stored with the model catalog. See `docs/openai-model-catalog.md`.

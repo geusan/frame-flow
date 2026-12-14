@@ -54,11 +54,6 @@ class SceneRanker(Protocol):
     def rank(self, prompt: str, frames: list[SampledFrame], candidate_count: int, model_alias: str) -> SceneSearchResult: ...
 
 
-SCENE_SEARCH_MODELS: dict[str, tuple[str, ...]] = {
-    "google": tuple(alias for alias in ALL_MODEL_REGISTRY if alias.startswith("google.text.")),
-    "openai": ("openai.text.fast", "openai.text.quality", "openai.chat.latest"),
-}
-
 SCENE_SEARCH_DEFAULT_MODELS = {
     "google": "google.text.fast",
     "openai": "openai.chat.latest",
@@ -67,11 +62,12 @@ SCENE_SEARCH_DEFAULT_MODELS = {
 
 def resolve_scene_search_model(provider: str, model_alias: str | None) -> tuple[str, str]:
     normalized_provider = provider.strip().lower()
-    if normalized_provider not in SCENE_SEARCH_MODELS:
+    if normalized_provider not in SCENE_SEARCH_DEFAULT_MODELS:
         raise SceneSearchError(f"unsupported scene search provider: {provider}")
     normalized_alias = (model_alias or SCENE_SEARCH_DEFAULT_MODELS[normalized_provider]).strip().lower()
-    if normalized_alias not in SCENE_SEARCH_MODELS[normalized_provider]:
-        allowed = ", ".join(SCENE_SEARCH_MODELS[normalized_provider])
+    models = tuple(alias for alias in ALL_MODEL_REGISTRY if alias.startswith((f"{normalized_provider}.text.", f"{normalized_provider}.chat.")))
+    if normalized_alias not in models:
+        allowed = ", ".join(models)
         raise SceneSearchError(
             f"scene search model {normalized_alias} is not available for {normalized_provider} (allowed: {allowed})"
         )

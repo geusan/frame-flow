@@ -1,5 +1,11 @@
 # Provider cost accounting
 
+2026-12-14 update: OpenAI text/image tariff data now lives in `model_catalog.pricing`,
+initialized once from `app/fixtures/models.v1.json`. The calculation logic still
+records an immutable price snapshot per receipt. Model discovery never guesses
+prices, and other providers' tariff sources/expiry are unchanged. See
+[DB model catalog](openai-model-catalog.md) for seeding and synchronization.
+
 2026-10-02. This is additive execution observability: Node definitions, config/ports,
 artifact schemas and published Workflow/Run snapshots are not migrated.
 

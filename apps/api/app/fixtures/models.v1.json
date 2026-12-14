@@ -1,0 +1,785 @@
+{
+  "schema_version": "model.catalog.v1",
+  "models": [
+    {
+      "logical_alias": "google.text.fast",
+      "exact_model_id": "gemini-3.6-flash",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 0,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.text.quality",
+      "exact_model_id": "gemini-3.1-pro-preview",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 1,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.text.3.6-flash",
+      "exact_model_id": "gemini-3.6-flash",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 2,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.text.3.5-flash",
+      "exact_model_id": "gemini-3.5-flash",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 3,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.text.3.5-flash-lite",
+      "exact_model_id": "gemini-3.5-flash-lite",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 4,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.text.3.1-pro-preview",
+      "exact_model_id": "gemini-3.1-pro-preview",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 5,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.text.3.1-flash-lite",
+      "exact_model_id": "gemini-3.1-flash-lite",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 6,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.text.2.5-flash",
+      "exact_model_id": "gemini-2.5-flash",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 7,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.text.2.5-flash-lite",
+      "exact_model_id": "gemini-2.5-flash-lite",
+      "provider_key": "google",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 8,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.image.fast",
+      "exact_model_id": "gemini-3.1-flash-image",
+      "provider_key": "google",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 9,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.image.quality",
+      "exact_model_id": "gemini-3-pro-image",
+      "provider_key": "google",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 10,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.image.edit.fast",
+      "exact_model_id": "gemini-3.1-flash-lite-image",
+      "provider_key": "google",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 11,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.video.fast",
+      "exact_model_id": "veo-3.1-fast-generate-001",
+      "provider_key": "google",
+      "modality": "video",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 12,
+      "properties": {
+        "gemini_api_model_id": "veo-3.1-fast-generate-preview"
+      },
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.video.quality",
+      "exact_model_id": "veo-3.1-generate-001",
+      "provider_key": "google",
+      "modality": "video",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 13,
+      "properties": {
+        "gemini_api_model_id": "veo-3.1-generate-preview"
+      },
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.video.omni",
+      "exact_model_id": "gemini-omni-1.1-flash",
+      "provider_key": "google",
+      "modality": "video",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 14,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.video.omni.vertex",
+      "exact_model_id": "gemini-omni-1.1-flash-preview",
+      "provider_key": "google",
+      "modality": "video",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 15,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.tts.latest",
+      "exact_model_id": "gemini-3.1-flash-tts-preview",
+      "provider_key": "google",
+      "modality": "tts",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 16,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.tts.fast",
+      "exact_model_id": "gemini-2.5-flash-tts",
+      "provider_key": "google",
+      "modality": "tts",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 17,
+      "properties": {
+        "gemini_api_model_id": "gemini-2.5-flash-preview-tts"
+      },
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.tts.quality",
+      "exact_model_id": "gemini-2.5-pro-tts",
+      "provider_key": "google",
+      "modality": "tts",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 18,
+      "properties": {
+        "gemini_api_model_id": "gemini-2.5-pro-preview-tts"
+      },
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.stt.default",
+      "exact_model_id": "chirp_3",
+      "provider_key": "google",
+      "modality": "stt",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 19,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "openai.text.6.3-astra",
+      "exact_model_id": "gpt-6.3-astra",
+      "provider_key": "openai",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 20,
+      "properties": {},
+      "pricing": {
+        "kind": "text",
+        "rates": [
+          "8",
+          "0.4",
+          "10",
+          "40"
+        ],
+        "long_context": true,
+        "version": "public-rates.2026-12-14.openai-gpt6-image26",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-12-14",
+        "valid_until": "2027-01-14"
+      }
+    },
+    {
+      "logical_alias": "openai.text.6.2-astra",
+      "exact_model_id": "gpt-6.2-astra",
+      "provider_key": "openai",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 21,
+      "properties": {},
+      "pricing": {
+        "kind": "text",
+        "rates": [
+          "8",
+          "0.4",
+          "10",
+          "40"
+        ],
+        "long_context": true,
+        "version": "public-rates.2026-12-14.openai-gpt6-image26",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-12-14",
+        "valid_until": "2027-01-14"
+      }
+    },
+    {
+      "logical_alias": "openai.text.6.2-sol",
+      "exact_model_id": "gpt-6.2-sol",
+      "provider_key": "openai",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 22,
+      "properties": {},
+      "pricing": {
+        "kind": "text",
+        "rates": [
+          "2",
+          "0.1",
+          "2.5",
+          "10"
+        ],
+        "long_context": true,
+        "version": "public-rates.2026-12-14.openai-gpt6-image26",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-12-14",
+        "valid_until": "2027-01-14"
+      }
+    },
+    {
+      "logical_alias": "openai.text.6.1-terra",
+      "exact_model_id": "gpt-6.1-terra",
+      "provider_key": "openai",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 23,
+      "properties": {},
+      "pricing": {
+        "kind": "text",
+        "rates": [
+          "1",
+          "0.05",
+          "1.25",
+          "5"
+        ],
+        "long_context": true,
+        "version": "public-rates.2026-12-14.openai-gpt6-image26",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-12-14",
+        "valid_until": "2027-01-14"
+      }
+    },
+    {
+      "logical_alias": "openai.text.6-luna",
+      "exact_model_id": "gpt-6-luna",
+      "provider_key": "openai",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 24,
+      "properties": {},
+      "pricing": {
+        "kind": "text",
+        "rates": [
+          "0.1",
+          "0.01",
+          "0.125",
+          "0.5"
+        ],
+        "long_context": true,
+        "version": "public-rates.2026-12-14.openai-gpt6-image26",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-12-14",
+        "valid_until": "2027-01-14"
+      }
+    },
+    {
+      "logical_alias": "openai.text.fast",
+      "exact_model_id": "gpt-5.6-luna",
+      "provider_key": "openai",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 25,
+      "properties": {},
+      "pricing": {
+        "kind": "text",
+        "rates": [
+          "0.2",
+          "0.02",
+          "0.25",
+          "1.2"
+        ],
+        "long_context": true,
+        "version": "public-rates.2026-10-02.precise-image1.minimax-h3",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-10-02",
+        "valid_until": "2026-11-01"
+      }
+    },
+    {
+      "logical_alias": "openai.text.quality",
+      "exact_model_id": "gpt-5.6-terra",
+      "provider_key": "openai",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 26,
+      "properties": {},
+      "pricing": {
+        "kind": "text",
+        "rates": [
+          "2",
+          "0.2",
+          "2.5",
+          "12"
+        ],
+        "long_context": true,
+        "version": "public-rates.2026-10-02.precise-image1.minimax-h3",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-10-02",
+        "valid_until": "2026-11-01"
+      }
+    },
+    {
+      "logical_alias": "openai.chat.latest",
+      "exact_model_id": "chat-latest",
+      "provider_key": "openai",
+      "modality": "chat",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 27,
+      "properties": {},
+      "pricing": {
+        "kind": "text",
+        "rates": [
+          "5",
+          "0.5",
+          null,
+          "30"
+        ],
+        "long_context": false,
+        "version": "public-rates.2026-10-02.precise-image1.minimax-h3",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-10-02",
+        "valid_until": "2026-11-01"
+      }
+    },
+    {
+      "logical_alias": "openai.image.2.6-sunburst",
+      "exact_model_id": "gpt-image-2.6-sunburst",
+      "provider_key": "openai",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 28,
+      "properties": {
+        "custom_image_size": true
+      },
+      "pricing": {
+        "kind": "image",
+        "rates": [
+          "5",
+          "8",
+          "30"
+        ],
+        "version": "public-rates.2026-12-14.openai-gpt6-image26",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-12-14",
+        "valid_until": "2027-01-14"
+      }
+    },
+    {
+      "logical_alias": "openai.image.2.6-flare",
+      "exact_model_id": "gpt-image-2.6-flare",
+      "provider_key": "openai",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 29,
+      "properties": {
+        "custom_image_size": true
+      },
+      "pricing": {
+        "kind": "image",
+        "rates": [
+          "5",
+          "8",
+          "30"
+        ],
+        "version": "public-rates.2026-12-14.openai-gpt6-image26",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-12-14",
+        "valid_until": "2027-01-14"
+      }
+    },
+    {
+      "logical_alias": "openai.image.default",
+      "exact_model_id": "gpt-image-2",
+      "provider_key": "openai",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 30,
+      "properties": {
+        "custom_image_size": true
+      },
+      "pricing": {
+        "kind": "image",
+        "rates": [
+          "5",
+          "8",
+          "30"
+        ],
+        "version": "public-rates.2026-10-02.precise-image1.minimax-h3",
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "retrieved_at": "2026-10-02",
+        "valid_until": "2026-11-01"
+      }
+    },
+    {
+      "logical_alias": "openai.image.precise",
+      "exact_model_id": "gpt-image-2.5-sunburst-2026-09-08",
+      "provider_key": "openai",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 31,
+      "properties": {
+        "custom_image_size": true
+      },
+      "pricing": {
+        "kind": "image",
+        "rates": [
+          "5",
+          "8",
+          "30"
+        ],
+        "version": "public-rates.2026-10-02.precise-image1.minimax-h3",
+        "source": "https://developers.openai.com/api/docs/models/gpt-image-2.5-sunburst",
+        "retrieved_at": "2026-10-02",
+        "valid_until": "2026-11-01"
+      }
+    },
+    {
+      "logical_alias": "openai.tts.default",
+      "exact_model_id": "gpt-4o-mini-tts",
+      "provider_key": "openai",
+      "modality": "tts",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 32,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "openai.tts.fast",
+      "exact_model_id": "tts-1",
+      "provider_key": "openai",
+      "modality": "tts",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 33,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "openai.tts.quality",
+      "exact_model_id": "tts-1-hd",
+      "provider_key": "openai",
+      "modality": "tts",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 34,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "chatgpt.local.6.3-astra",
+      "exact_model_id": "gpt-6.3-astra",
+      "provider_key": "chatgpt",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 35,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "chatgpt.local.6.2-astra",
+      "exact_model_id": "gpt-6.2-astra",
+      "provider_key": "chatgpt",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 36,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "chatgpt.local.6.2-sol",
+      "exact_model_id": "gpt-6.2-sol",
+      "provider_key": "chatgpt",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 37,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "chatgpt.local.6.1-terra",
+      "exact_model_id": "gpt-6.1-terra",
+      "provider_key": "chatgpt",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 38,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "chatgpt.local.6-luna",
+      "exact_model_id": "gpt-6-luna",
+      "provider_key": "chatgpt",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 39,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "chatgpt.local.quality",
+      "exact_model_id": "gpt-5.6-terra",
+      "provider_key": "chatgpt",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 40,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "chatgpt.local.fast",
+      "exact_model_id": "gpt-5.6-luna",
+      "provider_key": "chatgpt",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 41,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "claude.local.sonnet",
+      "exact_model_id": "claude-sonnet-4-6",
+      "provider_key": "claude",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 42,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "claude.local.opus",
+      "exact_model_id": "claude-opus-4-6",
+      "provider_key": "claude",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 43,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "claude.local.haiku",
+      "exact_model_id": "claude-haiku-4-5-20251001",
+      "provider_key": "claude",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 44,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "xai.text.quality",
+      "exact_model_id": "grok-4.6",
+      "provider_key": "xai",
+      "modality": "text",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 45,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "fal.video.lip_sync",
+      "exact_model_id": "fal-ai/sync-lipsync/v2/pro",
+      "provider_key": "fal",
+      "modality": "video",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 46,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "fal.video.performance",
+      "exact_model_id": "fal-ai/kling-video/v3/pro/motion-control",
+      "provider_key": "fal",
+      "modality": "video",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 47,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "fal.image.flux2-lora",
+      "exact_model_id": "fal-ai/flux-2/lora",
+      "provider_key": "fal",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 48,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "fal.training.flux2-lora",
+      "exact_model_id": "fal-ai/flux-2-trainer-v2",
+      "provider_key": "fal",
+      "modality": "training",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 49,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "tripo.image.multiview",
+      "exact_model_id": "provider-managed:image-to-multiview",
+      "provider_key": "tripo",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 50,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "tripo.3d.p1",
+      "exact_model_id": "P1-20260311",
+      "provider_key": "tripo",
+      "modality": "3d",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 51,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "tripo.3d.h3.1",
+      "exact_model_id": "v3.1-20260211",
+      "provider_key": "tripo",
+      "modality": "3d",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 52,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "tripo.rig.biped",
+      "exact_model_id": "v1.0-20240301",
+      "provider_key": "tripo",
+      "modality": "rig",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 53,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "elevenlabs.audio.voice_change",
+      "exact_model_id": "eleven_multilingual_sts_v2",
+      "provider_key": "elevenlabs",
+      "modality": "audio",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 54,
+      "properties": {},
+      "pricing": {}
+    },
+    {
+      "logical_alias": "minimax.video.h3",
+      "exact_model_id": "MiniMax-H3",
+      "provider_key": "minimax",
+      "modality": "video",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 55,
+      "properties": {},
+      "pricing": {}
+    }
+  ]
+}

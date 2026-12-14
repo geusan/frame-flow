@@ -29,6 +29,8 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { registryModelOptions } from "@/lib/model-options";
+import { useModelRegistry } from "@/lib/use-model-registry";
 import {
   API_BASE,
   frameflowApi,
@@ -80,17 +82,6 @@ const LIGHT_COLOR_PRESETS = [
   { label: "Rose", value: "#ffc2ca" },
 ];
 
-const AI_MODELS: Record<AiProvider, Array<{ value: string; label: string; description: string }>> = {
-  google: [
-    { value: "google.image.edit.fast", label: "Nano Banana 2 Lite", description: "Fast single-image edit · about $0.034 at 1K" },
-    { value: "google.image.fast", label: "Nano Banana 2", description: "Best balance for iterative edits and identity" },
-    { value: "google.image.quality", label: "Nano Banana Pro", description: "Complex instructions and brand-sensitive work" },
-  ],
-  openai: [
-    { value: "openai.image.default", label: "GPT Image 2", description: "High-fidelity semantic image editing" },
-  ],
-};
-
 function cloneEdit(document: ImageEditDocument): ImageEditDocument {
   return JSON.parse(JSON.stringify(document)) as ImageEditDocument;
 }
@@ -112,13 +103,8 @@ function closestModelAspect(dimensions: { width: number; height: number } | null
   const ratio = dimensions.width / dimensions.height;
   const candidates = [
     { label: "9:16", value: 9 / 16 },
-    { label: "2:3", value: 2 / 3 },
-    { label: "3:4", value: 3 / 4 },
     { label: "4:5", value: 4 / 5 },
     { label: "1:1", value: 1 },
-    { label: "5:4", value: 5 / 4 },
-    { label: "4:3", value: 4 / 3 },
-    { label: "3:2", value: 3 / 2 },
     { label: "16:9", value: 16 / 9 },
   ];
   return candidates.reduce((closest, candidate) => (
@@ -267,6 +253,11 @@ function RangeControl({ label, value, min, max, step, display, onChange }: {
 }
 
 export function ImageEditor({ artifactId }: { artifactId: string }) {
+  const { models, error: modelsError } = useModelRegistry();
+  const aiModels = {
+    google: registryModelOptions(models, "google", ["image"]),
+    openai: registryModelOptions(models, "openai", ["image"]),
+  };
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -283,7 +274,7 @@ export function ImageEditor({ artifactId }: { artifactId: string }) {
   const [manualError, setManualError] = useState<string | null>(null);
   const [interactionMode, setInteractionMode] = useState<"image" | "light">("image");
   const [aiProvider, setAiProvider] = useState<AiProvider>("google");
-  const [aiModel, setAiModel] = useState(AI_MODELS.google[0].value);
+  const [aiModel, setAiModel] = useState("google.image.edit.fast");
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiRunning, setAiRunning] = useState(false);
   const [aiResult, setAiResult] = useState<ExperimentRun | null>(null);
@@ -292,7 +283,7 @@ export function ImageEditor({ artifactId }: { artifactId: string }) {
   const sourceUrl = `${API_BASE}/artifacts/${artifactId}/content`;
   const imageReady = imageDimensions !== null;
   const isDirty = useMemo(() => JSON.stringify(edit) !== JSON.stringify(DEFAULT_EDIT), [edit]);
-  const currentAiModel = AI_MODELS[aiProvider].find((model) => model.value === aiModel) ?? AI_MODELS[aiProvider][0];
+  const currentAiModel = aiModels[aiProvider].find((model) => model.value === aiModel);
 
   useEffect(() => {
     let active = true;
@@ -403,7 +394,7 @@ export function ImageEditor({ artifactId }: { artifactId: string }) {
   };
 
   const runAiEdit = async () => {
-    if (!aiPrompt.trim() || aiRunning) return;
+    if (!aiPrompt.trim() || aiRunning || !currentAiModel) return;
     setAiRunning(true);
     setAiError(null);
     setAiResult(null);
@@ -412,15 +403,13 @@ export function ImageEditor({ artifactId }: { artifactId: string }) {
       const result = await frameflowApi.createExperiment({
         canvas_id: "asset-image-editor",
         node_id: `image-edit-${inputArtifactId}`,
-        node_key: "image.edit",
+        node_key: "image.generate",
         prompt: `Edit the attached source image according to this instruction: ${aiPrompt.trim()}\n\nPreserve every unspecified subject, identity, object, and visual detail as closely as possible. Return only the edited image.`,
         model_alias: aiModel,
         parameters: {
           provider: aiProvider,
           aspect_ratio: edit.aspect_ratio === "original" ? closestModelAspect(imageDimensions) : edit.aspect_ratio,
           output_count: 1,
-          source_artifact_id: inputArtifactId,
-          editor: "image-editor.v1",
         },
         inputs: [{ type: "Image", artifact_id: inputArtifactId, role: "source_image" }],
       });
@@ -596,13 +585,13 @@ export function ImageEditor({ artifactId }: { artifactId: string }) {
             <form className="image-editor-ai-form" onSubmit={(event) => { event.preventDefault(); void runAiEdit(); }}>
               <label><span>Edit instruction</span><Textarea value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder="예: 인물은 그대로 유지하고 배경만 따뜻한 저녁 카페로 바꿔줘" /></label>
               <div className="image-editor-ai-models">
-                <label><span>Provider</span><NativeSelect value={aiProvider} onChange={(event) => { const provider = event.target.value as AiProvider; setAiProvider(provider); setAiModel(AI_MODELS[provider][0].value); }}><option value="google">Google</option><option value="openai">OpenAI</option></NativeSelect></label>
-                <label><span>Model</span><NativeSelect value={aiModel} onChange={(event) => setAiModel(event.target.value)}>{AI_MODELS[aiProvider].map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}</NativeSelect></label>
+                <label><span>Provider</span><NativeSelect value={aiProvider} disabled={!models.length} onChange={(event) => { const provider = event.target.value as AiProvider; setAiProvider(provider); setAiModel(aiModels[provider][0]?.value ?? ""); }}><option value="google">Google</option><option value="openai">OpenAI</option></NativeSelect></label>
+                <label><span>Model</span><NativeSelect value={aiModel} disabled={!aiModels[aiProvider].length} onChange={(event) => setAiModel(event.target.value)}>{!aiModels[aiProvider].length && <option value={aiModel}>{modelsError ? "Models unavailable" : "Loading models…"}</option>}{aiModels[aiProvider].map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}</NativeSelect></label>
               </div>
-              <div className="image-editor-ai-model-note"><Sparkles size={13} /><span><strong>{currentAiModel.label}</strong><small>{currentAiModel.description}</small></span></div>
-              <Button type="submit" size="lg" disabled={!aiPrompt.trim() || aiRunning}>{aiRunning ? <LoaderCircle className="spin" size={15} /> : <WandSparkles size={15} />} {aiRunning ? "Creating edit…" : "Generate AI edit"}</Button>
+              {currentAiModel && <div className="image-editor-ai-model-note"><Sparkles size={13} /><span><strong>{currentAiModel.label}</strong><small>Edit the image using your prompt and reference.</small></span></div>}
+              <Button type="submit" size="lg" disabled={!aiPrompt.trim() || aiRunning || !currentAiModel}>{aiRunning ? <LoaderCircle className="spin" size={15} /> : <WandSparkles size={15} />} {aiRunning ? "Creating edit…" : "Generate AI edit"}</Button>
             </form>
-            {aiError && <div className="image-editor-ai-error"><CircleAlert size={15} /> {aiError}</div>}
+            {(aiError || modelsError) && <div className="image-editor-ai-error"><CircleAlert size={15} /> {aiError || modelsError}</div>}
             {aiResult && <section className="image-editor-ai-result">
               <div className="image-editor-control-head"><span><BadgeCheck size={14} /> AI result</span><CostValue cost={aiResult.cost_summary} legacyCost={aiResult.cost_usd} /><small>{aiResult.duration_ms}ms</small></div>
               {/* eslint-disable-next-line @next/next/no-img-element */}

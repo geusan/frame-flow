@@ -26,6 +26,26 @@ class Timestamped:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class ModelCatalogRecord(Base):
+    __tablename__ = "model_catalog"
+    logical_alias: Mapped[str] = mapped_column(String(128), primary_key=True)
+    exact_model_id: Mapped[str] = mapped_column(String(255), index=True)
+    provider_key: Mapped[str] = mapped_column(String(32), index=True)
+    modality: Mapped[str] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    source: Mapped[str] = mapped_column(String(32), default="manual")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    properties: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    pricing: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ModelCatalogSeedRecord(Base):
+    __tablename__ = "model_catalog_seeds"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class ReferenceRecord(Timestamped, Base):
     __tablename__ = "reference_assets"
     canonical_url: Mapped[str] = mapped_column(Text, unique=True, index=True)
@@ -379,6 +399,9 @@ def create_all() -> None:
             # inspection/DDL so both processes cannot create the same table.
             connection.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": 2026082701})
         Base.metadata.create_all(bind=connection)
+    from .model_catalog import ensure_model_catalog
+    with SessionLocal() as db:
+        ensure_model_catalog(db)
 
 
 def get_db() -> Iterator[Session]:

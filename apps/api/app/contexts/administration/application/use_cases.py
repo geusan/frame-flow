@@ -78,6 +78,15 @@ class AdministrationApplication:
     def list_models(self) -> list[dict[str, Any]]:
         return self._operations.list_models()
 
+    def register_model(self, values: dict[str, Any]) -> dict[str, Any]:
+        return self._operations.register_model(values)
+
+    def set_model_enabled(self, alias: str, enabled: bool) -> dict[str, Any]:
+        return self._operations.set_model_enabled(alias, enabled)
+
+    def sync_openai_models(self) -> dict[str, Any]:
+        return self._operations.sync_openai_models()
+
     def list_skills(self, include_disabled: bool = False) -> list[dict[str, Any]]:
         return self._operations.list_skills(include_disabled)
 

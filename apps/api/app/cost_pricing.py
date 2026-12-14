@@ -5,18 +5,14 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from .model_catalog import model_pricing
+
 CATALOG_VERSION = "public-rates.2026-10-02.precise-image1.minimax-h3"
 VALID_UNTIL = date(2026, 11, 1)
 OPENAI_SOURCE = "https://developers.openai.com/api/docs/pricing"
 GOOGLE_SOURCE = "https://cloud.google.com/vertex-ai/generative-ai/pricing"
 MINIMAX_SOURCE = "https://platform.minimax.io/docs/pricing/overview"
 
-# USD per million tokens; cached and cache-write tokens are separate input buckets.
-OPENAI_TEXT = {
-    "chat-latest": ("5", "0.5", None, "30"),
-    "gpt-5.6-luna": ("0.2", "0.02", "0.25", "1.2"),
-    "gpt-5.6-terra": ("2", "0.2", "2.5", "12"),
-}
 GOOGLE_TEXT = {
     "gemini-3.6-flash": ("0.75", "0.075", "3.75"),
     "gemini-3.5-flash": ("1.5", "0.15", "9"),
@@ -47,11 +43,18 @@ def number(value: Any) -> Decimal | None:
 
 def calculate(provider: str, model: str, operation: str, usage: dict, context: dict, *, today: date | None = None):
     """Return (amount, reproducible pricing snapshot, unresolved reason)."""
-    if (today or date.today()) >= VALID_UNTIL:
+    price = model_pricing(provider, model) if provider == "openai" else {}
+    if provider == "openai" and not price and model not in {"tts-1", "tts-1-hd", "whisper-1"}:
+        return None, {}, "model_price_unavailable"
+    try:
+        valid_until = date.fromisoformat(price["valid_until"]) if price else VALID_UNTIL
+    except (KeyError, TypeError, ValueError):
+        return None, {}, "pricing_record_invalid"
+    if (today or date.today()) >= valid_until:
         return None, {}, "pricing_catalog_expired"
     # Never guess a dated snapshot's tariff from a model-name prefix.
     parts: list[dict[str, str]] = []
-    source = OPENAI_SOURCE if provider == "openai" else GOOGLE_SOURCE
+    source = price.get("source", OPENAI_SOURCE) if provider == "openai" else GOOGLE_SOURCE
 
     def add(unit, quantity, rate, divisor="1000000"):
         q, r = number(quantity), number(rate)
@@ -96,17 +99,19 @@ def calculate(provider: str, model: str, operation: str, usage: dict, context: d
                 return None, {}, "service_tier_price_unavailable"
             if context.get("custom_endpoint"):
                 return None, {}, "custom_endpoint_price_unavailable"
-            if provider == "openai" and model in {"gpt-image-2", "gpt-image-2.5-sunburst-2026-09-08"} and operation in {"images.generate", "images.edit"}:
-                if model == "gpt-image-2.5-sunburst-2026-09-08":
-                    source = "https://developers.openai.com/api/docs/models/gpt-image-2.5-sunburst"
+            if provider == "openai" and price.get("kind") == "image" and operation in {"images.generate", "images.edit"}:
                 details = usage.get("input_tokens_details") or {}
                 if number(details.get("text_tokens")) is None or number(details.get("image_tokens")) is None:
                     return None, {}, "image_token_breakdown_missing"
-                add("input_text_tokens", details["text_tokens"], "5")
-                add("input_image_tokens", details["image_tokens"], "8")
-                add("output_image_tokens", usage.get("output_tokens"), "30")
-            elif provider == "openai" and model in OPENAI_TEXT:
-                i, c, w, o = OPENAI_TEXT[model]
+                if details.get("cached_tokens") or usage.get("cached_tokens"):
+                    # A total cache count cannot identify text versus image rates.
+                    return None, {}, "image_cache_breakdown_unavailable"
+                text_rate, image_rate, output_rate = price["rates"]
+                add("input_text_tokens", details["text_tokens"], text_rate)
+                add("input_image_tokens", details["image_tokens"], image_rate)
+                add("output_image_tokens", usage.get("output_tokens"), output_rate)
+            elif provider == "openai" and price.get("kind") == "text":
+                i, c, w, o = price["rates"]
                 count = number(usage.get("input_tokens", usage.get("prompt_tokens")))
                 details = usage.get("input_tokens_details", usage.get("prompt_tokens_details")) or {}
                 cached = number(details.get("cached_tokens", 0))
@@ -115,8 +120,10 @@ def calculate(provider: str, model: str, operation: str, usage: dict, context: d
                     return None, {}, "input_usage_missing_or_inconsistent"
                 if any(number(details.get(k, 0)) for k in ("audio_tokens", "image_tokens")):
                     return None, {}, "modality_price_unavailable"
+                if writes and context.get("prompt_cache_retention") not in {None, "30m"}:
+                    return None, {}, "cache_retention_price_unavailable"
                 if count > 272000:
-                    if model == "chat-latest":
+                    if not price.get("long_context"):
                         return None, {}, "long_context_price_unavailable"
                     i, c, w, o = str(Decimal(i)*2), str(Decimal(c)*2), str(Decimal(w)*2), str(Decimal(o)*Decimal("1.5"))
                 add("uncached_input_tokens", count-cached-writes, i)
@@ -190,9 +197,9 @@ def calculate(provider: str, model: str, operation: str, usage: dict, context: d
                 add("output_tokens", out+thoughts, Decimal(o)*multiplier)
         else:
             return None, {}, "model_price_unavailable"
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, KeyError, InvalidOperation):
         return None, {}, "usage_or_rate_missing"
-    snapshot = {"version": CATALOG_VERSION, "source": source,
-                "retrieved_at": "2026-10-02", "valid_until": VALID_UNTIL.isoformat(), "currency": "USD",
+    snapshot = {"version": price.get("version", CATALOG_VERSION), "source": source,
+                "retrieved_at": price.get("retrieved_at", "2026-10-02"), "valid_until": valid_until.isoformat(), "currency": "USD",
                 "basis": "public_list_price", "context": context, "line_items": parts}
     return sum((Decimal(p["amount_usd"]) for p in parts), Decimal(0)), snapshot, None

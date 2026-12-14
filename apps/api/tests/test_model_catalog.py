@@ -1,0 +1,130 @@
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import func, select
+
+from app.cost_pricing import calculate
+from app.database import ModelCatalogRecord, ModelCatalogSeedRecord, SessionLocal
+from app.model_catalog import ensure_model_catalog, sync_openai_models
+from app.providers import model_id_for_alias
+from app.providers_openai import OpenAIGenerationServices, OpenAIProviderConfig
+from app.scene_search import resolve_scene_search_model
+from test_openai_providers import FakeOpenAIClient
+
+
+def test_fixture_loads_once_and_does_not_overwrite_database(client):
+    with SessionLocal() as db:
+        initial = db.scalar(select(func.count()).select_from(ModelCatalogRecord))
+        row = db.get(ModelCatalogRecord, "openai.text.6.2-sol")
+        row.enabled = False
+        row.pricing = {"operator": "edited"}
+        db.commit()
+        ensure_model_catalog(db)
+        ensure_model_catalog(db)
+        db.refresh(row)
+        assert not row.enabled and row.pricing == {"operator": "edited"}
+        assert db.scalar(select(func.count()).select_from(ModelCatalogRecord)) == initial
+        assert db.scalar(select(func.count()).select_from(ModelCatalogSeedRecord)) == 1
+
+
+def test_new_database_model_is_usable_without_restart_or_fixture_edit(client, monkeypatch):
+    sdk = FakeOpenAIClient()
+    service = OpenAIGenerationServices(OpenAIProviderConfig("test"), sdk)
+    monkeypatch.setenv("GENERATION_PROVIDER_MODE", "live")
+    monkeypatch.setattr("app.nodes.executors.text_generation.get_openai_generation_services", lambda: service)
+    model = {"logical_alias": "openai.text.future-test", "exact_model_id": "gpt-future-test", "provider_key": "openai", "modality": "text"}
+    assert model_id_for_alias(model["logical_alias"]) is None
+    saved = client.post("/models", json=model)
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["source"] == "manual"
+    assert resolve_scene_search_model("openai", model["logical_alias"]) == (model["logical_alias"], model["exact_model_id"])
+    response = client.post("/experiments", json={
+        "canvas_id": "db-catalog", "node_id": "assistant", "node_key": "llm.assistant",
+        "model_alias": model["logical_alias"], "prompt": "A concise scene description", "parameters": {}, "inputs": [],
+    })
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert run["status"] == "SUCCEEDED", run.get("error")
+    assert run["exact_model_id"] == sdk.responses.last["model"] == model["exact_model_id"]
+    assert run["cost_summary"]["amount_usd"] is None
+    assert client.patch(f"/models/{model['logical_alias']}", json={"enabled": False}).status_code == 200
+    assert model_id_for_alias(model["logical_alias"]) is None
+    assert client.post("/models", json={**model, "exact_model_id": "replacement"}).status_code == 422
+    artifact = client.get(f"/artifacts/{run['output_artifact_ids'][0]}").json()
+    assert artifact["metadata"]["exact_model_id"] == model["exact_model_id"]
+    assert client.patch(f"/models/{model['logical_alias']}", json={"enabled": True}).status_code == 200
+    assert model_id_for_alias(model["logical_alias"]) == model["exact_model_id"]
+
+
+def test_sync_is_additive_preserves_disabled_rows_and_rejects_specialized_models(client):
+    with SessionLocal() as db:
+        existing = db.get(ModelCatalogRecord, "openai.text.6.2-sol")
+        existing.enabled = False
+        original_price = dict(existing.pricing)
+        db.commit()
+        ids = ["gpt-6.2-sol", "gpt-6.9-sol", "gpt-image-2.9-sunburst", "gpt-6.9-codex", "gpt-live-2", "gpt-6.9-audio", "unknown-model"]
+        result = sync_openai_models(db, ids)
+        db.commit()
+        assert set(result["added"]) == {"openai.text.6.9-sol", "openai.image.2.9-sunburst"}
+        assert len(result["skipped"]) == 4
+        assert sync_openai_models(db, ids)["added"] == []
+        db.commit()
+        db.refresh(existing)
+        assert not existing.enabled and existing.pricing == original_price
+        assert db.get(ModelCatalogRecord, "openai.text.6.3-astra") is not None
+    assert model_id_for_alias("openai.text.6.9-sol") == "gpt-6.9-sol"
+    sdk = FakeOpenAIClient()
+    service = OpenAIGenerationServices(OpenAIProviderConfig("test"), sdk)
+    service.generate_images(logical_model="openai.image.2.9-sunburst", prompt="A scene", count=1, aspect_ratio="16:9", quality="high", reference_images=[])
+    assert sdk.images.last["model"] == "gpt-image-2.9-sunburst"
+    assert sdk.images.last["size"] == "2048x1152"
+    assert calculate("openai", "gpt-6.9-sol", "responses", {"input_tokens": 1, "output_tokens": 1}, {}, today=date(2026, 12, 14))[2] == "model_price_unavailable"
+
+
+def test_sync_endpoint_uses_configured_provider_and_commits(client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    assert client.post("/models/sync/openai").status_code == 422
+    assert client.put("/settings/providers/openai", json={"enabled": True, "auth_method": "api_key", "values": {"api_key": "test"}}).status_code == 200
+    sdk = SimpleNamespace()
+    sdk.with_options = lambda **_: sdk
+    sdk.models = SimpleNamespace(list=lambda: [SimpleNamespace(id="gpt-6.8-terra")])
+    monkeypatch.setattr("app.providers_openai.get_openai_generation_services", lambda: SimpleNamespace(client=sdk))
+    response = client.post("/models/sync/openai")
+    assert response.status_code == 200, response.text
+    assert response.json()["added"] == ["openai.text.6.8-terra"]
+    assert model_id_for_alias("openai.text.6.8-terra") == "gpt-6.8-terra"
+
+
+def test_database_prices_are_used_without_code_or_restart(client):
+    with SessionLocal() as db:
+        db.add(ModelCatalogRecord(logical_alias="openai.text.price-test", exact_model_id="gpt-price-test", provider_key="openai", modality="text", pricing={
+            "kind": "text", "rates": ["1", "0.1", "1.25", "5"], "long_context": True,
+            "version": "verified-test", "source": "https://developers.openai.com/api/docs/pricing",
+            "retrieved_at": "2026-12-14", "valid_until": "2027-01-14",
+        }))
+        db.commit()
+    amount, snapshot, reason = calculate("openai", "gpt-price-test", "responses", {"input_tokens": 1000, "output_tokens": 100}, {}, today=date(2026, 12, 14))
+    assert amount == Decimal("0.0015") and reason is None
+    assert snapshot["version"] == "verified-test"
+
+
+@pytest.mark.parametrize("version", ["2.6-sunburst", "2.6-flare"])
+def test_image_editor_request_uses_registered_contract_and_input_lineage(client, monkeypatch, version):
+    uploaded = client.post("/artifacts/upload", files={"file": ("source.png", b"\x89PNG\r\n\x1a\nsource", "image/png")}).json()
+    sdk = FakeOpenAIClient()
+    service = OpenAIGenerationServices(OpenAIProviderConfig("test"), sdk)
+    monkeypatch.setenv("GENERATION_PROVIDER_MODE", "live")
+    monkeypatch.setattr("app.nodes.executors.image_generation.get_openai_generation_services", lambda: service)
+    response = client.post("/experiments", json={
+        "canvas_id": "asset-image-editor", "node_id": "image-editor", "node_key": "image.generate",
+        "model_alias": f"openai.image.{version}", "prompt": "Edit the lighting", "parameters": {"provider": "openai", "aspect_ratio": "9:16", "output_count": 1},
+        "inputs": [{"type": "Image", "artifact_id": uploaded["artifact_id"], "role": "source_image"}],
+    })
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert run["status"] == "SUCCEEDED", run.get("error")
+    assert sdk.images.last["image"][0][1].endswith(b"source")
+    artifact = client.get(f"/artifacts/{run['output_artifact_ids'][0]}").json()
+    assert artifact["input_artifact_ids"] == [uploaded["artifact_id"]]
