@@ -47,6 +47,7 @@ from ...scene_search import SceneSearchError, search_video_scenes
 from ...service import artifact_response, audit, create_artifact, new_id
 from ...storage import (
     StorageError,
+    artifact_attachment,
     artifact_content_url,
     extension_for,
     get_storage,
@@ -883,7 +884,7 @@ class LegacySqlAlchemyArtifactOperations:
                 "expires_in_seconds": storage.settings.signed_url_ttl_seconds,
             }
 
-    def get_content(self, artifact_id: str) -> StoredContent:
+    def get_content(self, artifact_id: str, *, download: bool = False) -> StoredContent:
         with self._session_factory() as db:
             artifact = db.get(ArtifactRecord, artifact_id)
             if artifact is None:
@@ -896,16 +897,22 @@ class LegacySqlAlchemyArtifactOperations:
                     or "application/octet-stream"
                 )
                 media_type = content_type.partition(";")[0].strip().lower()
+                disposition = artifact_attachment(
+                    artifact.id, media_type, artifact.metadata_json.get("filename")
+                ) if download else None
                 # Browser JSON readers and FontFace loading must not depend on
                 # object-storage CORS. Font artifacts are bounded at upload.
                 if storage.settings.provider == "memory" or artifact.type == "Font" or media_type == "application/json" or media_type.endswith("+json"):
                     return StoredContent(
                         content_type=content_type,
                         data=storage.get_bytes(bucket=bucket, key=key),
+                        content_disposition=disposition,
                     )
                 return StoredContent(
                     content_type=content_type,
-                    redirect_url=storage.create_download_url(bucket=bucket, key=key),
+                    redirect_url=storage.create_download_url(
+                        bucket=bucket, key=key, content_disposition=disposition
+                    ),
                 )
             except StorageError as exc:
                 raise ArtifactConflictError(str(exc)) from exc

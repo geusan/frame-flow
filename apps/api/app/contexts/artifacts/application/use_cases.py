@@ -105,5 +105,5 @@ class ArtifactApplication:
     def create_download_url(self, artifact_id: str) -> dict[str, Any]:
         return self._operations.create_download_url(artifact_id)
 
-    def get_content(self, artifact_id: str) -> StoredContent:
-        return self._operations.get_content(artifact_id)
+    def get_content(self, artifact_id: str, *, download: bool = False) -> StoredContent:
+        return self._operations.get_content(artifact_id, download=download)

@@ -46,3 +46,4 @@ class StoredContent:
     content_type: str
     data: bytes | None = None
     redirect_url: str | None = None
+    content_disposition: str | None = None

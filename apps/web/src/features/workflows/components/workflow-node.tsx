@@ -53,6 +53,7 @@ import { PromptTokenEditor } from "@/features/workflows/components/prompt-token-
 import { API_BASE, type ArtifactListItem, type CharacterRecord } from "@/lib/api";
 import { inputHandleId, type CanvasOutput, type IconName, type StickyColor, type StudioFlowNode } from "@/lib/canvas-model";
 import { ImageOutputGallery } from "@/components/media/image-output-gallery";
+import { MediaDownloadButton } from "@/components/media/media-download-button";
 import { isModel3DArtifactType, modelPreviewUrl } from "@/features/nodes/model-preview";
 import modelPreviewStyles from "@/components/media/model-preview.module.css";
 import { maximizePlaybackVolume } from "@/lib/media";
@@ -328,6 +329,7 @@ function DrawingCanvasNode({ id, data, selected }: NodeProps<StudioFlowNode>) {
     <div className={`drawing-node-preview ${hasDrawing ? "has-drawing" : ""}`} style={hasDrawing ? { backgroundImage: `url(${data.output?.url})` } : undefined}>
       {!hasDrawing && <span><Paintbrush size={22} /><strong>Click to draw</strong><small>이미지 붙여넣기 · 배치 · 낙서</small></span>}
       {hasDrawing && <i><Paintbrush size={12} /> 다시 편집</i>}
+      {data.output && <MediaDownloadButton {...data.output} artifactId={data.outputArtifactIds?.[0]} />}
     </div>
     <div className="drawing-node-foot"><span>{data.drawing?.images.length ?? 0} images</span><span>{data.drawing?.strokes.length ?? 0} strokes</span><b>Image</b></div>
     <Handle type="source" position={Position.Right} id="output" className="typed-handle type-image"><span>Image</span></Handle>
@@ -392,7 +394,7 @@ function WorkflowNode(props: NodeProps<StudioFlowNode>) {
         ? <ReferenceAnalysisOutput output={data.output} stateLabel={data.status === "SUCCEEDED" ? undefined : data.status === "STALE" ? "Outdated" : "Previous result"} />
         : data.outputType === "MotionTrack"
           ? <MotionTrackOutput output={data.output} stateLabel={data.status === "SUCCEEDED" ? undefined : data.status === "STALE" ? "Outdated" : "Previous result"} />
-          : <NodeOutput output={data.output} stateLabel={data.status === "SUCCEEDED" ? undefined : data.status === "STALE" ? "Outdated" : "Previous result"} />
+          : <NodeOutput output={data.output} artifactId={data.outputArtifactIds?.[0]} stateLabel={data.status === "SUCCEEDED" ? undefined : data.status === "STALE" ? "Outdated" : "Previous result"} />
         : data.preview && <div className={`node-preview preview-${data.icon}`}><span>{data.preview}</span></div>}
       <div className="node-meta">
         {data.model && <span><Sparkles size={10} /> {data.provider ? `${data.provider} · ` : ""}{data.model}</span>}
@@ -579,18 +581,23 @@ function StructuredDataPreview({ output, state }: { output: CanvasOutput; state:
   </div>;
 }
 
-function NodeOutput({ output, stateLabel }: { output: CanvasOutput; stateLabel?: string }) {
+function NodeOutput({ output, artifactId, stateLabel }: { output: CanvasOutput; artifactId?: string; stateLabel?: string }) {
   const state = stateLabel && <b className="node-output-state">{stateLabel}</b>;
   if (output.kind === "image" && output.images?.length) return <div className="node-output"><ImageOutputGallery images={output.images} compact />{state}</div>;
   if (output.kind === "image") return <div className="node-output node-output-image">
     {/* Artifact URLs are dynamic and their dimensions are only known once loaded. */}
     {/* eslint-disable-next-line @next/next/no-img-element */}
     {output.url && <img className="node-output-art" src={output.url} alt={output.title} />}
+    {output.url && <MediaDownloadButton {...output} artifactId={artifactId} />}
     <span>{output.title}</span>{state}
   </div>;
   if (output.kind === "video") {
     const playable = output.mimeType?.startsWith("video/");
-    return <div className={`node-output node-output-video ${playable ? "native-ratio" : "thumbnail-ratio"}`}>{playable ? <VideoPlayer className="nodrag nowheel" src={output.url ?? ""} mimeType={output.mimeType} title={output.title} compact preload="auto" /> : <div className="node-output-art" role="img" aria-label={output.title} style={{ backgroundImage: `url(${output.url})` }} />}{state}</div>;
+    return <div className={`node-output node-output-video ${playable ? "native-ratio" : "thumbnail-ratio"}`}>
+      {playable ? <VideoPlayer className="nodrag nowheel" src={output.url ?? ""} mimeType={output.mimeType} title={output.title} compact preload="auto" /> : <div className="node-output-art" role="img" aria-label={output.title} style={{ backgroundImage: `url(${output.url})` }} />}
+      <MediaDownloadButton {...output} artifactId={artifactId} />
+      {state}
+    </div>;
   }
   if (output.kind === "audio") return <div className="node-output node-output-audio">{output.url ? <audio className="nodrag nowheel" src={output.url} controls onPlay={(event) => maximizePlaybackVolume(event.currentTarget)} /> : <div className="audio-wave">{[10, 18, 27, 15, 34, 23, 38, 16, 29, 21, 35, 14, 26, 18, 31, 12].map((height, index) => <i key={index} style={{ height }} />)}</div>}<span>{output.text}</span>{state}</div>;
   if (output.kind === "text") return <div className="node-output node-output-text"><small>{output.title}</small><p>{output.text}</p>{state}</div>;

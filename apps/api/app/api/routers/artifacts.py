@@ -294,24 +294,25 @@ def artifact_download_url(
 def artifact_content(
     artifact_id: str,
     request: Request,
+    download: bool = False,
     application: ArtifactApplication = Depends(get_artifact_application),
 ) -> Response:
     try:
-        stored = application.get_content(artifact_id)
+        stored = application.get_content(artifact_id, download=download)
     except ARTIFACT_ERRORS as exc:
         _raise_artifact_http_error(exc)
     if stored.redirect_url is not None:
         return RedirectResponse(stored.redirect_url, status_code=307)
     content = stored.data or b""
+    headers = {"Accept-Ranges": "bytes"}
+    if stored.content_disposition:
+        headers["Content-Disposition"] = stored.content_disposition
     range_header = request.headers.get("range")
     if not range_header:
         return Response(
             content,
             media_type=stored.content_type,
-            headers={
-                "Accept-Ranges": "bytes",
-                "Content-Length": str(len(content)),
-            },
+            headers=headers,
         )
     match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
     if not match or not any(match.groups()):
@@ -342,7 +343,7 @@ def artifact_content(
         status_code=206,
         media_type=stored.content_type,
         headers={
-            "Accept-Ranges": "bytes",
+            **headers,
             "Content-Range": f"bytes {start}-{end}/{len(content)}",
             "Content-Length": str(len(partial)),
         },

@@ -1,3 +1,4 @@
+import { MediaDownloadButton } from "@/components/media/media-download-button";
 import type { CharacterRecord } from "@/lib/api";
 
 export function characterRoleLabel(value: string): string {
@@ -12,6 +13,7 @@ export function CharacterViewGallery({ character }: { character: CharacterRecord
         aria-label={`${character.name} ${characterRoleLabel(image.role)}`}
         style={{ backgroundImage: `url(${image.url})` }}
       />
+      <MediaDownloadButton kind="image" artifactId={image.artifact_id} title={`${character.name} ${characterRoleLabel(image.role)}`} />
       <figcaption>{characterRoleLabel(image.role)}</figcaption>
     </figure>)}
   </div>;

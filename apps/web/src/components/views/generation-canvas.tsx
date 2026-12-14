@@ -84,6 +84,7 @@ import { VideoPlayer } from "@/components/ui/video-player";
 import { SearchField } from "@/components/shared/search-field";
 import { CharacterViewGallery } from "@/components/characters/character-view-gallery";
 import { ImageOutputGallery } from "@/components/media/image-output-gallery";
+import { MediaDownloadButton } from "@/components/media/media-download-button";
 import { ModelPreview } from "@/components/media/model-preview";
 import { modelPreviewUrl } from "@/features/nodes/model-preview";
 import { ReferenceResultDetail } from "@/components/views/reference-results-view";
@@ -180,6 +181,7 @@ function CharacterOutputGallery({ characterId, fallbackUrl, title }: { character
 
   return <div className="node-detail-character-fallback">
     {fallbackUrl && <div role="img" aria-label={title} style={{ backgroundImage: `url(${fallbackUrl})` }} />}
+    {fallbackUrl && <MediaDownloadButton kind="image" title={title} url={fallbackUrl} />}
     {loading && <span><RefreshCw className="spin" size={15} /> Loading all character views…</span>}
     {!loading && <span>Character view manifest is unavailable.</span>}
   </div>;
@@ -224,7 +226,9 @@ function NodeDetailSurface({ node, open, onClose, onTextOutputSave, children }: 
   const output = node.data.output;
   const modelUrl = modelPreviewUrl(node.data, API_BASE);
   const hasReferenceAnalysis = node.data.key === "reference.decompose" && Boolean(output?.text || node.data.outputArtifactIds?.[0]);
-  const hasMedia = !modelUrl && Boolean(output?.url && ["image", "video"].includes(output.kind));
+  const hasImageViews = output?.kind === "image" && Boolean(output.images?.length);
+  const hasCharacterViews = output?.kind === "image" && node.data.outputType === "Character" && !hasImageViews;
+  const hasMedia = !modelUrl && (hasImageViews || Boolean(output?.url && ["image", "video"].includes(output.kind)));
   const hasMotionTrack = node.data.outputType === "MotionTrack" && Boolean(output);
   const hasText = !hasReferenceAnalysis && !hasMotionTrack && Boolean(output?.text && output.kind === "text");
   const hasOutput = Boolean(modelUrl) || hasReferenceAnalysis || hasMedia || hasMotionTrack || hasText;
@@ -253,14 +257,20 @@ function NodeDetailSurface({ node, open, onClose, onTextOutputSave, children }: 
         />
       </section>}
       {hasMedia && output && <section className={`node-detail-media ${node.data.outputType === "Character" ? "character-output" : ""}`}>
-        <header><span><small>{node.data.outputType === "Character" ? "character output" : `${output.kind} output`}</small><strong title={output.title}>{output.title}</strong></span><b>{node.data.outputType === "Character" ? `${output.imageCount ?? ""} views`.trim() : node.data.outputType}</b></header>
+        <header>
+          <span><small>{node.data.outputType === "Character" ? "character output" : `${output.kind} output`}</small><strong title={output.title}>{output.title}</strong></span>
+          <div className="flex items-center gap-2">
+            <b>{node.data.outputType === "Character" ? `${output.imageCount ?? ""} views`.trim() : node.data.outputType}</b>
+            {!hasImageViews && !hasCharacterViews && <MediaDownloadButton {...output} artifactId={node.data.outputArtifactIds?.[0]} inline />}
+          </div>
+        </header>
         <div className={node.data.outputType === "Character" ? "node-detail-character-stage" : undefined}>
-          {output.kind === "image" && !!output.images?.length && <ImageOutputGallery images={output.images} />}
-          {output.kind === "image" && !output.images?.length && node.data.outputType !== "Character" && <>
+          {hasImageViews && output.images && <ImageOutputGallery images={output.images} />}
+          {output.kind === "image" && !hasImageViews && !hasCharacterViews && <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={output.url} alt={output.title} />
           </>}
-          {output.kind === "image" && node.data.outputType === "Character" && <CharacterOutputGallery key={output.characterId ?? node.data.outputArtifactIds?.[0]} characterId={output.characterId ?? node.data.outputArtifactIds?.[0]} fallbackUrl={output.url} title={output.title} />}
+          {hasCharacterViews && <CharacterOutputGallery key={output.characterId ?? node.data.outputArtifactIds?.[0]} characterId={output.characterId ?? node.data.outputArtifactIds?.[0]} fallbackUrl={output.url} title={output.title} />}
           {output.kind === "video" && <VideoPlayer src={output.url ?? ""} mimeType={output.mimeType} title={output.title} />}
         </div>
       </section>}

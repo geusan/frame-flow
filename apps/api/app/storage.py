@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import PurePath
 from typing import Any, Protocol
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import boto3
 from botocore.client import Config
@@ -140,7 +140,7 @@ class ObjectStorage(Protocol):
 
     def get_bytes(self, *, bucket: str, key: str) -> bytes: ...
 
-    def create_download_url(self, *, bucket: str, key: str) -> str: ...
+    def create_download_url(self, *, bucket: str, key: str, content_disposition: str | None = None) -> str: ...
 
     def create_upload_url(self, *, bucket: str, key: str, content_type: str) -> UploadTarget: ...
 
@@ -172,7 +172,7 @@ class MemoryObjectStorage:
         except KeyError as exc:
             raise StorageError(f"object does not exist: {bucket}/{key}") from exc
 
-    def create_download_url(self, *, bucket: str, key: str) -> str:
+    def create_download_url(self, *, bucket: str, key: str, content_disposition: str | None = None) -> str:
         if (bucket, key) not in self.objects:
             raise StorageError(f"object does not exist: {bucket}/{key}")
         return f"memory://{bucket}/{key}"
@@ -260,11 +260,14 @@ class S3CompatibleObjectStorage:
             code = exc.response.get("Error", {}).get("Code", "unknown")
             raise StorageError(f"failed to read object {bucket}/{key}: {code}") from exc
 
-    def create_download_url(self, *, bucket: str, key: str) -> str:
+    def create_download_url(self, *, bucket: str, key: str, content_disposition: str | None = None) -> str:
+        params = {"Bucket": bucket, "Key": key}
+        if content_disposition:
+            params["ResponseContentDisposition"] = content_disposition
         try:
             return self.public_client.generate_presigned_url(
                 "get_object",
-                Params={"Bucket": bucket, "Key": key},
+                Params=params,
                 ExpiresIn=self.settings.signed_url_ttl_seconds,
             )
         except ClientError as exc:
@@ -339,6 +342,23 @@ def extension_for(content_type: str, filename: str | None = None) -> str:
 def artifact_object_key(artifact_type: str, artifact_id: str, content_type: str, filename: str | None = None) -> str:
     kind = re.sub(r"[^a-z0-9]+", "-", artifact_type.lower()).strip("-") or "artifact"
     return f"artifacts/{kind}/{artifact_id}{extension_for(content_type, filename)}"
+
+
+def artifact_attachment(artifact_id: str, media_type: str, filename: str | None) -> str:
+    extension = extension_for(media_type)
+    fallback = re.sub(r"[^a-zA-Z0-9_-]", "-", artifact_id) + extension
+    disposition = f'attachment; filename="{fallback}"'
+    if not isinstance(filename, str) or not filename:
+        return disposition
+
+    path = PurePath(filename.replace("\\", "/"))
+    stem = re.sub(r'[\x00-\x1f\x7f:*?"<>|]+', "-", path.stem).strip(" .")
+    stem = stem.encode("utf-8")[:180].decode("utf-8", errors="ignore")
+    if not stem:
+        return disposition
+    if path.suffix.lower() in mimetypes.guess_all_extensions(media_type):
+        extension = path.suffix
+    return disposition + "; filename*=UTF-8''" + quote(stem + extension, safe="")
 
 
 def safe_upload_key(upload_id: str, filename: str) -> str:
