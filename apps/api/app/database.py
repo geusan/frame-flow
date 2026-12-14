@@ -312,6 +312,9 @@ class FontRecord(Timestamped, Base):
     lifecycle: Mapped[str] = mapped_column(String(32), default="ACTIVE", index=True)
     license_name: Mapped[str] = mapped_column(String(160), default="User provided")
     metrics_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    tags_json: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    catalog_sources_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, server_default="[]")
+    language_support_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, index=True)
 
 
