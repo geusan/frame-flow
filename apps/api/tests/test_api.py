@@ -5,6 +5,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.canvas_operations import GOOGLE_SPEECH_EXECUTOR_REVISION, executor_revision
@@ -474,13 +475,14 @@ def test_openai_chat_provider_routes_through_live_service(client: TestClient, mo
     assert mismatch.status_code == 422
 
 
-def test_google_text_provider_routes_through_registry_capability(client: TestClient, monkeypatch):
+@pytest.mark.parametrize("temperature", [0.4, 0.0])
+def test_google_text_provider_routes_through_registry_capability(client: TestClient, monkeypatch, temperature):
     class FakeGoogleText:
         def generate_text(self, **kwargs):
             assert kwargs["logical_model"] == "google.text.quality"
             assert kwargs["rendered_prompt"] == "Use Gemini"
             assert "Transform" in kwargs["system_prompt"]
-            assert kwargs["temperature"] == 0.4
+            assert kwargs["temperature"] == temperature
             return "Google response", "google_text_registry"
 
     monkeypatch.setenv("GENERATION_PROVIDER_MODE", "live")
@@ -494,7 +496,7 @@ def test_google_text_provider_routes_through_registry_capability(client: TestCli
         "node_key": "llm.assistant",
         "prompt": "Use Gemini",
         "model_alias": "google.text.quality",
-        "parameters": {"temperature": 0.4},
+        "parameters": {"temperature": temperature},
         "inputs": [],
     })
     assert response.status_code == 201
@@ -508,7 +510,7 @@ def test_google_text_provider_routes_through_registry_capability(client: TestCli
     artifact = client.get(f"/artifacts/{result['output_artifact_ids'][0]}").json()
     assert artifact["schema_id"] == "text.generated.v1"
     assert artifact["metadata"]["provider"] == "google"
-    assert artifact["metadata"]["normalized_config"] == {"temperature": 0.4}
+    assert artifact["metadata"]["normalized_config"] == {"temperature": temperature}
 
 
 def test_canvas_can_import_a_video_url_as_an_artifact(client: TestClient):

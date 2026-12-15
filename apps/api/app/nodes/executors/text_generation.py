@@ -53,7 +53,7 @@ class TextGenerationCapabilityExecutor:
                 logical_model=model_alias,
                 system_prompt=instructions,
                 rendered_prompt=prompt,
-                temperature=float(resolved_node_config.get("temperature") or 0.4),
+                temperature=float(resolved_node_config.get("temperature", 0.4)),
                 seed=int(seed) if seed is not None else None,
             )
             generated = TextProviderResult(text, request_id, exact_model_id, GOOGLE_TEXT_COSTS.get(model_alias, 0.0))
