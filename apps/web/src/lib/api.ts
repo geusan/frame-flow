@@ -761,8 +761,6 @@ export const frameflowApi = {
   testStorage: (id: string) => request<{ok: boolean}>(`/settings/storage/profiles/${encodeURIComponent(id)}/test`, { method: "POST" }),
   activateStorage: (id: string) => request<StorageConfiguration>(`/settings/storage/profiles/${encodeURIComponent(id)}/activate`, { method: "POST" }),
   rotateStorageCredentials: (id: string, values: Record<string, string>) => request<StorageProfile>(`/settings/storage/profiles/${encodeURIComponent(id)}/credentials`, { method: "PUT", body: JSON.stringify({values}) }),
-  storageMigrationPlan: (id: string) => request<StorageMigrationPlan>(`/settings/storage/profiles/${encodeURIComponent(id)}/migration-plan`),
-  migrateStorage: (id: string, artifactIds: string[]) => request<{results: Array<{artifact_id: string; status: string; error?: string}>}>("/settings/storage/migrate", { method: "POST", body: JSON.stringify({target_profile_id: id, artifact_ids: artifactIds}) }),
   health: () => request<{ status: string; service: string; google_configured: boolean; openai_configured: boolean; tripo_configured: boolean; generation_provider_mode: string; video_downloader_provider: string; storage_provider: string; execution_backend: string }>("/health"),
   listNodeDefinitions: () => request<NodeDefinitionRecord[]>("/node-definitions?include_inactive=true"),
   listNodePortTypes: () => request<NodePortTypeRegistryRecord>("/node-port-types"),
@@ -911,4 +909,3 @@ export interface StorageProfile {
   has_session_token: boolean;
 }
 export interface StorageConfiguration { providers: string[]; active_profile_id: string | null; environment_provider: string; profiles: StorageProfile[] }
-export interface StorageMigrationPlan { target_profile_id: string; count: number; size_bytes: number; artifact_ids: string[]; source_deleted: boolean }

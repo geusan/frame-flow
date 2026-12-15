@@ -1,6 +1,6 @@
 # Selectable file storage
 
-Frameflow supports **MinIO**, **Cloudflare R2**, and **AWS S3** through the same object storage interface. Configure connections in **Settings → File storage** (`/settings/storage`). Storage has a single settings surface, separate from AI/service-provider authentication. Previous R2 training credentials are retained in its compatibility section.
+Frameflow supports **MinIO**, **Cloudflare R2**, and **AWS S3** through the same object storage interface. Configure storage connections and credentials in **Settings → File storage** (`/settings/storage`). Manage AI and service credentials separately in **Settings**.
 
 ## Configure and select
 
@@ -16,15 +16,15 @@ Connections are versioned when endpoints or bucket settings change. Artifact sto
 
 Credentials are stored in the existing server-side Provider secret store and are not returned by the settings API. No bucket is made public. Browser access uses short-lived signed URLs; for MinIO the public endpoint must be reachable by the browser. Cloud S3 API endpoints normally use the same endpoint for server and browser. Set bucket CORS when browser integrations require it; activation does not change bucket policies.
 
-## Existing-file migration
+## Existing-file migration via CLI
 
-Choose the target connection and use **Preview migration → Copy, verify and migrate**. Each object is streamed from its original storage to the target, without a full-size temporary file on the Docker disk. The destination bytes are read back to verify SHA-256 and byte count before switching the Artifact locator. ID, SHA-256, lineage, WorkflowVersion and Run content remain unchanged. Old locations are recorded in `storage_history`.
+The CLI streams each object from its original storage to the target without a full-size temporary file on the Docker disk. It reads the destination bytes back to verify SHA-256 and byte count before switching the Artifact locator. ID, SHA-256, lineage, WorkflowVersion and Run content remain unchanged. Old locations are recorded in `storage_history`.
 
-The operation is resumable. A successful object is skipped on retry; an already-present destination must match the checksum. A failed verification leaves the original locator untouched. Concurrent locator changes fail closed. Closing the page stops scheduling further batches; the active batch can finish. Reopen the plan to continue.
+Rerun the command to resume an interrupted migration. The CLI skips completed objects and checks the checksum of any existing destination object. A failed verification leaves the original locator untouched. Concurrent locator changes fail closed.
 
 **Source objects are retained.** File migration does not by itself reclaim MinIO disk space. Review verified migration results before a separate source-cleanup operation. Database and media-processing temporary space remain local.
 
-CLI equivalent (dry run by default):
+Run the first command to preview the plan. Add `--apply` to migrate the files.
 
 ```bash
 # Run on the API host / container with its database configuration.
@@ -32,7 +32,7 @@ python -m app.storage_migration --target storagep_CONNECTION_ID
 python -m app.storage_migration --target storagep_CONNECTION_ID --apply
 ```
 
-To move back, select the original connection and run the same verified migration toward it. Existing matching objects are verified and reused.
+To move back, pass the original connection ID as `--target`. Existing matching objects are verified and reused.
 
 ## Environment-only deployments
 
@@ -41,9 +41,3 @@ Existing `STORAGE_PROVIDER`, endpoint, credential and bucket environment variabl
 Tests cover secret redaction, immutable connection versions, activation failure, IAM-role configuration, key rotation, old reads and signed URLs after switching providers, streamed migration, hash mismatch, resume, and R2-to-S3 switching.
 
 Cloud-selected file storage also hosts new LoRA training ZIPs in the generation bucket, so AWS S3 users do not need an R2 account for that path. External trainers require a publicly reachable signed URL. Existing local-environment deployments retain the legacy dedicated R2 training connection as a compatibility fallback; previously created training snapshots are unchanged.
-
-For R2, the form can reuse the already saved Cloudflare R2 Provider credential entirely on the server. This copies the credential into the new versioned storage connection; it does not grant it permissions on new buckets. Supply buckets already covered by that credential or rotate it with a suitably scoped credential.
-
-## Settings organization
-
-`Settings` lists AI, speech, agent and video-download service connections. Storage is managed only in `File storage`. The former Cloudflare R2 model-provider card is not shown in the service list. Existing R2 training credentials remain available under the collapsed **Previous-version compatibility settings** section of `File storage`, visible only when previous credentials exist. **Import previous R2 credentials** copies the key into a versioned storage connection; subsequent changes belong to that saved connection. No credentials or legacy execution fallback are deleted by this UI reorganization.

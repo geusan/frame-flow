@@ -547,6 +547,6 @@ YouTube 도메인 쿠키만 저장하고 다른 사이트의 쿠키는 제외한
 
 YouTube 링크에는 `--js-runtimes node`를 명시한다. `yt-dlp`는 기본적으로 Deno만 활성화하므로, Node.js가 설치되어 있어도 이 옵션이 없으면 서명 해석 실패나 `The page needs to be reloaded` 오류가 날 수 있다. API/Worker 이미지는 Node.js와 버전이 고정된 `yt-dlp-ejs`를 포함한다. 호스트에서 실행하는 경우에도 Node.js 22 이상과 해당 yt-dlp 버전에 맞는 EJS 패키지가 필요하다. 이 실행 환경 오류는 세션 교체 오류와 구분해 표시한다.
 
-### 파일 저장소 선택과 이전
+### 파일 저장소 설정
 
-Settings → **File storage**에서 MinIO, Cloudflare R2 또는 AWS S3 연결을 저장하고 기본 저장소로 선택할 수 있다. 기존 파일은 생성 당시 연결로 계속 읽는다. 같은 화면의 이전 도구는 대상 파일을 복사하고 해시·크기를 검증한 뒤 위치를 전환하며, 원본은 보존한다. AWS IAM Role과 연결별 키 갱신도 지원한다. 상세 설정과 CLI는 [`docs/storage-providers.md`](docs/storage-providers.md)를 참고한다.
+Settings → **File storage**에서 MinIO, Cloudflare R2 또는 AWS S3 연결을 저장하고 기본 저장소로 선택할 수 있다. 기본 저장소를 변경해도 기존 파일은 각 파일에 기록된 연결로 읽는다. AWS IAM Role과 연결별 키 갱신도 지원한다. 상세 설정과 CLI는 [`docs/storage-providers.md`](docs/storage-providers.md)를 참고한다.

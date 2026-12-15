@@ -67,7 +67,6 @@ function providerIcon(provider: ProviderSetting["provider"]): ReactNode {
   if (provider === "kling") return <WandSparkles size={19} />;
   if (provider === "minimax") return <Video size={19} />;
   if (provider === "fal") return <Zap size={19} />;
-  if (provider === "r2") return <Cloud size={19} />;
   return <ServerCog size={19} />;
 }
 
@@ -77,7 +76,7 @@ function authCommand(provider: ProviderSetting["provider"], method: ProviderAuth
   return null;
 }
 
-export function SettingsView({ legacyStorage = false }: { legacyStorage?: boolean }) {
+export function SettingsView() {
   const [providers, setProviders] = useState<ProviderSetting[]>([]);
   const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>({});
   const [loading, setLoading] = useState(true);
@@ -87,14 +86,14 @@ export function SettingsView({ legacyStorage = false }: { legacyStorage?: boolea
   const [savedProvider, setSavedProvider] = useState<string | null>(null);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [selectedSecretFiles, setSelectedSecretFiles] = useState<Record<string, string>>({});
-  const [expandedProvider, setExpandedProvider] = useState<string | null>(legacyStorage ? "r2" : "openai");
+  const [expandedProvider, setExpandedProvider] = useState<string | null>("openai");
 
   const loadProviders = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const allRecords = await frameflowApi.listProviderSettings();
-      const records = allRecords.filter((provider) => legacyStorage ? provider.provider === "r2" : provider.provider !== "r2");
+      const records = allRecords.filter((provider) => provider.provider !== "r2");
       setProviders(records);
       setDrafts(Object.fromEntries(records.map((provider) => [provider.provider, draftFor(provider)])));
       setExpandedProvider((current) => current && records.some((provider) => provider.provider === current) ? current : records[0]?.provider ?? null);
@@ -103,7 +102,7 @@ export function SettingsView({ legacyStorage = false }: { legacyStorage?: boolea
     } finally {
       setLoading(false);
     }
-  }, [legacyStorage]);
+  }, []);
 
   useEffect(() => { void loadProviders(); }, [loadProviders]);
 
@@ -173,17 +172,17 @@ export function SettingsView({ legacyStorage = false }: { legacyStorage?: boolea
   };
 
   return (
-    <div className={legacyStorage ? "settings-page" : "view-page settings-page"}>
-      {!legacyStorage && <PageHeader
+    <div className="view-page settings-page">
+      <PageHeader
         title="AI & service connections"
         description="생성·에이전트 실행·영상 가져오기에 사용할 프로바이더와 로그인 세션을 관리합니다."
         actions={<><Button variant="secondary" asChild><Link href="/settings/storage">File storage <Database size={13} /></Link></Button><Button variant="secondary" asChild><Link className="settings-model-link" href="/settings/models">Model registry <ExternalLink size={13} /></Link></Button><Button type="button" variant="secondary" onClick={() => void loadProviders()} disabled={loading}><RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh</Button></>}
-      />}
+      />
 
-      {!legacyStorage && <Card className="settings-callout">
+      <Card className="settings-callout">
         <span><Database size={18} /></span>
         <div><strong>Credentials stay on the server</strong><p>저장한 secret은 이 화면에서 다시 읽을 수 없습니다. `.env` 값은 프로바이더가 처음 생성될 때만 가져오며 이후에는 DB 설정이 우선합니다.</p></div>
-      </Card>}
+      </Card>
 
       {error && <p className="experiment-history-state error">{error}</p>}
       {!error && loading && <p className="experiment-history-state">Loading provider connections…</p>}
@@ -205,7 +204,7 @@ export function SettingsView({ legacyStorage = false }: { legacyStorage?: boolea
                   className="provider-accordion-trigger"
                 >
                   <span className={`provider-logo ${provider.provider}`}>{providerIcon(provider.provider)}</span>
-                  <span className="provider-accordion-copy"><strong>{legacyStorage ? "이전 LoRA 학습용 R2 연결" : provider.label}</strong><small>{legacyStorage ? "이전 버전의 학습 ZIP 업로드를 위한 호환 설정" : provider.description}</small></span>
+                  <span className="provider-accordion-copy"><strong>{provider.label}</strong><small>{provider.description}</small></span>
                   <span className={`provider-accordion-status ${ready ? "ready" : "incomplete"}`}>
                     {ready ? <Check size={12} /> : <CircleAlert size={12} />}
                     {ready ? "Ready" : "Setup required"}
