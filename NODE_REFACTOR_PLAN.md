@@ -6,6 +6,12 @@ Status: Core implementation complete; historical compatibility adapters retained
 
 ## 구현 상태
 
+2026-10-04 레퍼런스 배치: `prompt.reference_motion@1`을 분석 결과 → 구간 동작
+Prompt의 단일 책임 계약으로 추가했다. 파일 길이·음성 쉼 기반 H3 분할/예산 플래너는
+Authoring 서비스로 분류하며, 고정 그래프 템플릿과 영상별 입력을 준비한다. 원본
+영상/음성을 H3 입력에 넣지 않고 유료 실행은 예산 검토 후에만 별도로 시작한다.
+[계약·적재·예산·템플릿 검증](docs/rin-h3-reference-batch.md)을 기록했다.
+
 2026-10-03 폰트 호환 버그 수정: 눈누 다운로드 경로 전수 확인 중 일부 폰트의
 typographic family와 libass가 찾는 legacy family가 달라 대체 글꼴이 렌더되는 문제를
 확인했다. 고정된 Font Artifact 바이트에서 렌더링 이름을 읽고 실제 SHA-256을 검사한다.

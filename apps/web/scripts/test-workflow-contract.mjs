@@ -85,3 +85,10 @@ for (const key of ['prompt.extract_section', 'prompt.combine']) {
 assert.ok(workflowTargets([{id:'section',data:templates.find(t=>t.data.key==='prompt.extract_section').data}],definitions).some(t=>t.path==='/config/heading'));
 assert.equal(templates.find(t=>t.data.key==='prompt.combine').data.inputPorts.length,2);
 console.log('Prompt composition: registered generic editors, two distinct typed inputs and section-heading binding passed.');
+
+const motionBrief = latestNodeTemplates(definitions, ports).find(t => t.data.key === 'prompt.reference_motion');
+assert.ok(motionBrief?.data.executable);
+assert.equal(definitions.find(d => d.type_key === 'prompt.reference_motion' && d.contract_version === 1).editor.kind, 'generic');
+assert.equal(motionBrief.data.inputPorts[0].type, 'data.reference_analysis.v1');
+assert.equal(motionBrief.data.outputPorts[0].type, 'prompt.text.v1');
+assert.ok(workflowTargets([{id:'brief', data:motionBrief.data}], definitions).some(t => t.path === '/config/start_seconds'));

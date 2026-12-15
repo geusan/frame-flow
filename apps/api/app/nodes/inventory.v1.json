@@ -39,6 +39,7 @@
     "local": [
       "prompt.extract_section",
       "prompt.combine",
+      "prompt.reference_motion",
       "image.study_screen",
       "audio.practice_track",
       "image.practice_motion",

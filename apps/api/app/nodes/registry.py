@@ -18,6 +18,7 @@ from .executors.omni_animation import OmniAnimationExecutor
 from .executors.image_description import ImageDescriptionExecutor
 from .executors.prompt_section import PromptSectionExecutor
 from .executors.prompt_combine import PromptCombineExecutor
+from .executors.reference_motion_prompt import ReferenceMotionPromptExecutor
 from .executors.media_segments import VideoSegmentExecutor, AudioSegmentExecutor
 from .executors.lip_sync import LipSyncExecutor
 from .executors.reference_video import ReferenceVideoExecutor, PaddedReferenceVideoExecutor
@@ -228,6 +229,7 @@ node_registry = NodeRegistry(
         "image-description": ImageDescriptionExecutor(),
         "prompt-section": PromptSectionExecutor(),
         "prompt-combine": PromptCombineExecutor(),
+        "reference-motion-prompt": ReferenceMotionPromptExecutor(),
         "video-segment": VideoSegmentExecutor(),
         "audio-segment": AudioSegmentExecutor(),
         "lip-sync": LipSyncExecutor(),

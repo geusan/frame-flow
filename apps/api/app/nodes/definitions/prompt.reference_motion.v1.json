@@ -1,0 +1,15 @@
+{
+  "schema_version":"node.definition.v1","type_key":"prompt.reference_motion","contract_version":1,"lifecycle":"ACTIVE",
+  "display":{"label":"Reference segment to motion prompt","description":"분석된 동작·발화를 선택 구간의 상대 시간 지시로 변환. 원본 영상 파일을 생성 모델에 전달하지 않음","category":"References","icon":"reference","cost_label":"$0.00","keywords":["reference","motion","segment","prompt","timing"]},
+  "ports":{"inputs":[{"key":"analysis","type":"data.reference_analysis.v1","label":"Reference analysis","required":true}],"outputs":[{"key":"prompt","type":"prompt.text.v1","label":"Timed motion brief"}]},
+  "config_schema":{"type":"object","additionalProperties":false,"required":["start_seconds","duration_seconds","generation_seconds","identity_lock"],"properties":{
+    "start_seconds":{"type":"number","minimum":0,"maximum":600,"default":0,"title":"Source interval start","x-workflow-input":{"enabled":true,"type":"number"}},
+    "duration_seconds":{"type":"number","exclusiveMinimum":0,"maximum":15,"default":15,"title":"Retained interval duration","x-workflow-input":{"enabled":true,"type":"number"}},
+    "generation_seconds":{"type":"integer","minimum":4,"maximum":15,"default":15,"title":"Generated duration","x-workflow-input":{"enabled":true,"type":"integer"}},
+    "identity_lock":{"type":"string","minLength":1,"maxLength":4000,"default":"Preserve the supplied adult character image: exact face, body proportions, hairstyle, clothing, camera geometry, lighting and eye reflections. Animate only the selected performance. Do not copy the source person's identity or generate text.","title":"Character and scene invariants","x-workflow-input":{"enabled":true,"type":"prompt"}}
+  }},
+  "binding_policy":{"workflow_inputs":"schema"},
+  "execution":{"kind":"local","executor":"reference-motion-prompt","revision":"reference-motion-prompt.v1","provider":"local","model_alias":"local.reference-motion-prompt"},
+  "editor":{"kind":"generic"},
+  "artifact_contract":{"primary_type":"Text","schema_id":"prompt.reference_motion.v1","input_roles":{"data.reference_analysis.v1":"source_performance_analysis"},"output_role":"timed_motion_brief"}
+}
