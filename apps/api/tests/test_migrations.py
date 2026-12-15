@@ -25,7 +25,10 @@ def test_alembic_upgrade_head_supports_the_default_sqlite_installation(tmp_path)
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         version = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
         canvas_node_columns = {row[1] for row in connection.execute("PRAGMA table_info(canvas_node_runs)")}
+        font_columns = {row[1] for row in connection.execute("PRAGMA table_info(fonts)")}
     assert {"skill_definitions", "skill_versions", "skill_installations", "workflow_versions", "fonts"} <= tables
     assert "logs" in canvas_node_columns
     assert {"provider_costs", "provider_cost_observations"} <= tables
-    assert version == "0012"
+    assert {"tags_json", "catalog_sources_json", "language_support_json"} <= font_columns
+    assert {"model_catalog", "model_catalog_seeds"} <= tables
+    assert version == "0016"
