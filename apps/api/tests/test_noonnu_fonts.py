@@ -110,6 +110,7 @@ def test_import_converts_woff2_records_provenance_and_is_idempotent(client, upst
     assert inspect_font(content).family_name == "Frameflow Test Sans"
     second = client.post("/fonts/noonnu/import", json={"font_id": 694, "variant": "400"}).json()
     assert second["id"] == font["id"] and second["created"] is False
+    assert client.get('/fonts/noonnu/694').json()['registered_variants']['400'] == font['id']
 
 
 @pytest.mark.parametrize("embedding", ["사용 불가", "조건부 허용", "", "알 수 없음"])

@@ -6,10 +6,8 @@ not affect the immutable Font Registry. Paid-market previews are never imported.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import re
-import struct
 import threading
 import time
 from collections import OrderedDict
@@ -18,14 +16,14 @@ from typing import Any
 from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
-from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
 
 from .contexts.administration.domain import (
     AdministrationNotFoundError, AdministrationPayloadTooLargeError,
     AdministrationUpstreamError, AdministrationValidationError,
 )
+from .font_conversion import normalize_downloaded_font as normalize_noonnu_font
 from .font_registry import FONT_MAX_BYTES, inspect_font, inspect_font_license
+from .font_tags import noonnu_feature_tags
 from .font_source_catalog import audited_font_source, download_audited_face, source_catalog
 
 
@@ -270,7 +268,8 @@ def get_noonnu_font(font_id: int, *, refresh: bool = False) -> dict[str, Any]:
     def fetch() -> dict[str, Any]:
         try:
             parser = _DetailParser()
-            parser.feed(_download(url).decode("utf-8"))
+            html = _download(url).decode("utf-8")
+            parser.feed(html)
             schema = next(json.loads(part) for part in parser.schema if '"SoftwareApplication"' in part)
             if str(schema.get("offers", {}).get("price")) != "0":
                 raise AdministrationValidationError("무료 폰트만 자동으로 가져올 수 있습니다.")
@@ -284,6 +283,7 @@ def get_noonnu_font(font_id: int, *, refresh: bool = False) -> dict[str, Any]:
             if not variants:
                 reason = "자동으로 가져올 수 있는 전체 웹폰트 파일이 없습니다. 원본 TTF/OTF를 받아 등록해 주세요."
             return {"id": font_id, "name": schema["name"], "page_url": url,
+                    "tags": noonnu_feature_tags(html, parser.links),
                     "designer": schema.get("creator", {}).get("name", ""),
                     "download_page_url": next((_page_link(href) for href, label in parser.links if "다운로드 페이지로 이동" in label), None),
                     "variants": variants, "permissions": permissions, "license_text": license_text,
@@ -295,67 +295,6 @@ def get_noonnu_font(font_id: int, *, refresh: bool = False) -> dict[str, Any]:
             raise AdministrationUpstreamError("눈누 글꼴 상세 정보를 읽을 수 없습니다. 원본 페이지를 이용해 주세요.") from exc
 
     return _cached(url, fetch, refresh=refresh)
-
-
-def normalize_noonnu_font(content: bytes, *, weight: int | None = None) -> tuple[bytes, str]:
-    if len(content) > FONT_MAX_BYTES:
-        raise AdministrationPayloadTooLargeError("폰트 파일이 24 MB를 초과합니다.")
-    signature = content[:4]
-    if signature not in {b"wOFF", b"wOF2"}:
-        inspected = inspect_font(content)
-        if inspected.family_name == "WebSubsetFont":
-            raise AdministrationValidationError("일부 글자만 포함된 웹 미리보기 파일입니다. 전체 TTF/OTF 파일을 선택해 주세요.")
-        with TTFont(io.BytesIO(content), lazy=True) as font:
-            if "fvar" not in font:
-                return content, "none"
-    elif len(content) < 20 or not 12 <= struct.unpack_from(">I", content, 16)[0] <= FONT_MAX_BYTES:
-        raise AdministrationPayloadTooLargeError("압축 해제한 폰트 크기가 허용 범위를 벗어납니다.")
-    try:
-        with TTFont(io.BytesIO(content), recalcTimestamp=False, recalcBBoxes=False) as font:
-            variable = "fvar" in font
-            if "fvar" in font:
-                if weight is None:
-                    raise AdministrationValidationError("가변 폰트는 적용할 굵기를 선택해 주세요.")
-                axes = {axis.axisTag: axis.defaultValue for axis in font["fvar"].axes}
-                weight_axis = next((axis for axis in font["fvar"].axes if axis.axisTag == "wght"), None)
-                if weight_axis:
-                    if not weight_axis.minValue <= weight <= weight_axis.maxValue:
-                        raise AdministrationValidationError("가변 폰트가 지원하지 않는 굵기입니다.")
-                    axes["wght"] = weight
-                # Some published STAT tables reference names absent on one
-                # platform (Wanted Sans 1.0.1). Pin the outlines independently
-                # and give each static weight consistent, distinct face names.
-                original_ps = font["name"].getDebugName(6) or "FontInstance"
-                original_style = font["name"].getDebugName(17) or font["name"].getDebugName(2) or ""
-                instantiateVariableFont(font, axes, inplace=True, updateFontNames=False)
-                style_name = {100: "Thin", 200: "ExtraLight", 300: "Light", 400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold", 800: "ExtraBold", 900: "Black", 1000: "ExtraBlack"}.get(weight, f"Weight{weight}")
-                if "italic" in original_style.lower() or "oblique" in original_style.lower():
-                    style_name += " Italic"
-                family = font["name"].getDebugName(16) or font["name"].getDebugName(1) or "Font"
-                postscript = re.sub(r"[^A-Za-z0-9-]", "", original_ps)[:48] + f"-w{weight}"
-                values = {2: style_name, 17: style_name, 4: f"{family} {style_name}", 6: postscript}
-                for record in list(font["name"].names):
-                    if record.nameID in values:
-                        value = values[record.nameID]
-                        if record.platformID == 1 and not value.isascii():
-                            value = postscript if record.nameID == 4 else style_name
-                        font["name"].setName(value, record.nameID, record.platformID, record.platEncID, record.langID)
-                for name_id, value in values.items():
-                    font["name"].setName(value, name_id, 3, 1, 0x0409)
-            font.flavor = None
-            output = io.BytesIO()
-            font.save(output, reorderTables=False)
-            normalized = output.getvalue()
-        if len(normalized) > FONT_MAX_BYTES:
-            raise AdministrationPayloadTooLargeError("압축 해제한 폰트가 24 MB를 초과합니다.")
-        inspected = inspect_font(normalized)
-        if inspected.family_name == "WebSubsetFont":
-            raise AdministrationValidationError("일부 글자만 포함된 웹 미리보기 파일입니다. 전체 TTF/OTF 파일을 선택해 주세요.")
-        return normalized, "variable-to-sfnt.v1" if variable else "woff2-to-sfnt.v1" if signature == b"wOF2" else "woff-to-sfnt.v1"
-    except (AdministrationValidationError, AdministrationPayloadTooLargeError):
-        raise
-    except Exception as exc:
-        raise AdministrationValidationError("웹폰트를 자막용 파일로 변환하지 못했습니다. 원본 TTF/OTF를 등록해 주세요.") from exc
 
 
 def download_noonnu_font(font_id: int, variant: str) -> dict[str, Any]:
@@ -382,7 +321,7 @@ def download_noonnu_font(font_id: int, variant: str) -> dict[str, Any]:
         if not source and last_error:
             raise last_error
     try:
-        content, conversion = normalize_noonnu_font(source, weight=face["weight"])
+        content, conversion = normalize_noonnu_font(source, weight=face["weight"], family_name=face.get("font_family") or detail["name"])
     except ValueError as exc:
         raise AdministrationValidationError("유효한 글꼴 파일이 아닙니다.") from exc
     is_otf = content[:4] == b"OTTO"
@@ -396,6 +335,7 @@ def download_noonnu_font(font_id: int, variant: str) -> dict[str, Any]:
             "download_page_url": detail["download_page_url"], "source_url": face["url"],
             "source_sha256": hashlib.sha256(source).hexdigest(), "conversion": conversion,
             "selected_weight": face["weight"], "selected_style": face["style"],
+            "tags": detail.get("tags", []),
             **source_info,
             "license": {"text": detail["license_text"], "permissions": detail["permissions"], "embedded": inspect_font_license(content)},
         }},

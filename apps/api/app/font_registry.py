@@ -6,16 +6,19 @@ import struct
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from .database import ArtifactRecord, FontRecord
 from .domain import utc_now
+from .font_tags import describe_font_tags, normalize_font_tags
+from .font_languages import analyze_font_languages, language_catalog
 from .service import audit, create_artifact, new_id
 from .storage import artifact_content_url
 
 
-FONT_MAX_BYTES = 24 * 1024 * 1024
+# Complete Korean display faces can exceed 70 MiB (e.g. Sejong Jaeumi Moeumi).
+FONT_MAX_BYTES = 96 * 1024 * 1024
 FONT_MIME_TYPES = {
     "font/ttf": "font/ttf",
     "font/otf": "font/otf",
@@ -138,7 +141,9 @@ def inspect_font(content: bytes) -> InspectedFont:
     weight = _u16(os2, 4) if len(os2) >= 6 else 400
     weight = min(1000, max(1, weight))
     lower_subfamily = subfamily.lower()
-    style = "italic" if "italic" in lower_subfamily or "oblique" in lower_subfamily else "normal"
+    fs_selection = _u16(os2, 62) if len(os2) >= 64 else 0
+    mac_style = _u16(head, 44) if len(head) >= 46 else 0
+    style = "italic" if fs_selection & 1 or mac_style & 2 or "italic" in lower_subfamily or "oblique" in lower_subfamily else "normal"
     typo_ascent = _i16(os2, 68) if len(os2) >= 74 else None
     typo_descent = _i16(os2, 70) if len(os2) >= 74 else None
     typo_line_gap = _i16(os2, 72) if len(os2) >= 74 else None
@@ -179,6 +184,17 @@ def renderer_font_family(content: bytes) -> str:
     return names.get(1) or names.get(16) or inspect_font(content).family_name
 
 
+def _catalog_sources(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    sources = []
+    google = metadata.get("google_fonts")
+    noonnu = metadata.get("noonnu")
+    if google:
+        sources.append({"source": "google", "family": google["family"], "variant": google["variant"], "name": google["family"]})
+    if noonnu:
+        sources.append({"source": "noonnu", "id": noonnu["id"], "variant": noonnu["variant"], "name": noonnu["name"]})
+    return sources
+
+
 def font_response(font: FontRecord, artifact: ArtifactRecord) -> dict[str, Any]:
     storage = artifact.metadata_json.get("storage") or {}
     return {
@@ -198,6 +214,9 @@ def font_response(font: FontRecord, artifact: ArtifactRecord) -> dict[str, Any]:
         "baseline_shift": font.baseline_shift,
         "lifecycle": font.lifecycle,
         "license_name": font.license_name,
+        "tags": font.tags_json or [],
+        "language_support": font.language_support_json or None,
+        "catalog_sources": font.catalog_sources_json or _catalog_sources(artifact.metadata_json),
         "metrics": font.metrics_json,
         "sha256": artifact.sha256,
         "content_type": str(storage.get("content_type") or "application/octet-stream"),
@@ -210,11 +229,29 @@ def font_response(font: FontRecord, artifact: ArtifactRecord) -> dict[str, Any]:
 
 
 def list_fonts(db: Session, *, include_retired: bool = False) -> list[dict[str, Any]]:
-    statement = select(FontRecord, ArtifactRecord).join(ArtifactRecord, ArtifactRecord.id == FontRecord.artifact_id)
+    # Sort only IDs and small ordering keys. Sorting the full font/artifact
+    # join spills large license/coverage JSON to PostgreSQL temporary files.
+    statement = select(FontRecord.id)
     if not include_retired:
         statement = statement.where(FontRecord.lifecycle == "ACTIVE")
-    rows = db.execute(statement.order_by(FontRecord.display_name, FontRecord.weight, FontRecord.created_at)).all()
-    return [font_response(font, artifact) for font, artifact in rows]
+    ids = db.scalars(statement.order_by(FontRecord.display_name, FontRecord.weight, FontRecord.created_at, FontRecord.id)).all()
+    return get_fonts_by_ids(db, ids, include_retired=include_retired)
+
+
+def get_fonts_by_ids(db: Session, ids: list[str], *, include_retired: bool = True) -> list[dict[str, Any]]:
+    ids = list(dict.fromkeys(ids))
+    result = []
+    for offset in range(0, len(ids), 256):
+        batch = ids[offset:offset + 256]
+        font_query = select(FontRecord).where(FontRecord.id.in_(batch))
+        if not include_retired:
+            font_query = font_query.where(FontRecord.lifecycle == "ACTIVE")
+        fonts = {font.id: font for font in db.scalars(font_query)}
+        artifact_ids = {font.artifact_id for font in fonts.values()}
+        artifacts = {artifact.id: artifact for artifact in db.scalars(select(ArtifactRecord).where(ArtifactRecord.id.in_(artifact_ids)))}
+        result.extend(font_response(fonts[font_id], artifacts[fonts[font_id].artifact_id])
+                      for font_id in batch if font_id in fonts and fonts[font_id].artifact_id in artifacts)
+    return result
 
 
 def register_font(
@@ -230,6 +267,12 @@ def register_font(
 ) -> tuple[dict[str, Any], bool]:
     inspected = inspect_font(content)
     digest = hashlib.sha256(content).hexdigest()
+    # Parallel catalog imports can resolve two names to the same new file.
+    # Hold a content-specific transaction lock until registration is committed.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:font_hash)"), {
+            "font_hash": int.from_bytes(bytes.fromhex(digest)[:8], signed=True),
+        })
     existing = db.execute(
         select(FontRecord, ArtifactRecord)
         .join(ArtifactRecord, ArtifactRecord.id == FontRecord.artifact_id)
@@ -237,6 +280,17 @@ def register_font(
         .order_by(FontRecord.profile_version.desc())
     ).first()
     if existing:
+        font, artifact = existing
+        coverage = font.language_support_json or {}
+        if coverage.get("sha256") != digest or coverage.get("revision") != language_catalog()["revision"]:
+            font.language_support_json = analyze_font_languages(content, digest)
+        sources = list(font.catalog_sources_json or _catalog_sources(artifact.metadata_json))
+        incoming = _catalog_sources(source_metadata or {})
+        if any(source not in sources for source in incoming):
+            font.catalog_sources_json = sources + [source for source in incoming if source not in sources]
+            features = describe_font_tags(content, weight=font.weight, style=font.style, source=source_metadata or {})
+            font.tags_json = normalize_font_tags(list(dict.fromkeys([*(font.tags_json or []), *features]))[:48])
+            font.updated_at = utc_now()
         return font_response(existing[0], existing[1]), False
     artifact = create_artifact(
         db,
@@ -271,6 +325,9 @@ def register_font(
         lifecycle="ACTIVE",
         license_name=(license_name.strip() or "User provided")[:160],
         metrics_json=inspected.metrics,
+        tags_json=describe_font_tags(content, weight=inspected.weight, style=inspected.style, source=source_metadata or {}),
+        catalog_sources_json=_catalog_sources(source_metadata or {}),
+        language_support_json=analyze_font_languages(content, digest),
     )
     db.add(font)
     db.flush()
@@ -292,7 +349,9 @@ def update_font_profile(
     baseline_shift: float | None = None,
     lifecycle: str | None = None,
     license_name: str | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
+    next_tags = normalize_font_tags(tags) if tags is not None else list(font.tags_json or [])
     if display_name is not None:
         if not display_name.strip():
             raise ValueError("font display name cannot be empty")
@@ -334,6 +393,9 @@ def update_font_profile(
             lifecycle=successor_lifecycle,
             license_name=next_license_name,
             metrics_json=dict(font.metrics_json or {}),
+            tags_json=next_tags,
+            catalog_sources_json=list(font.catalog_sources_json or _catalog_sources(artifact.metadata_json)),
+            language_support_json=dict(font.language_support_json or {}),
         )
         db.add(successor)
         db.flush()
@@ -352,6 +414,7 @@ def update_font_profile(
         font.lifecycle = lifecycle
     font.display_name = next_display_name
     font.license_name = next_license_name
+    font.tags_json = next_tags
     font.updated_at = utc_now()
     audit(db, "font.profile_updated", font.id, {"lifecycle": font.lifecycle})
     return font_response(font, artifact)

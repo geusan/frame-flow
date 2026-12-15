@@ -357,6 +357,7 @@ class ProviderSettingsUpdateRequest(BaseModel):
 
 
 class FontProfileUpdateRequest(BaseModel):
+    tags: list[str] | None = Field(default=None, max_length=48)
     display_name: str | None = Field(default=None, min_length=1, max_length=160)
     size_adjust: float | None = Field(default=None, ge=0.5, le=2)
     baseline_shift: float | None = Field(default=None, ge=-0.5, le=0.5)

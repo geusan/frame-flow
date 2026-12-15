@@ -16,6 +16,7 @@ from ...contexts.administration.domain import (
     AdministrationUnsupportedMediaError,
     AdministrationUpstreamError,
     AdministrationValidationError,
+    AdministrationUnavailableError,
 )
 from ...domain import FontProfileUpdateRequest
 from ...font_registry import FONT_MAX_BYTES
@@ -26,6 +27,8 @@ router = APIRouter(tags=["fonts"])
 
 
 def _raise_font_error(exc: Exception) -> NoReturn:
+    if isinstance(exc, AdministrationUnavailableError):
+        raise HTTPException(503, str(exc)) from exc
     if isinstance(exc, AdministrationUpstreamError):
         raise HTTPException(502, str(exc)) from exc
     if isinstance(exc, AdministrationNotFoundError):
@@ -44,7 +47,45 @@ def registered_fonts(
     include_retired: bool = Query(default=False),
     application: AdministrationApplication = Depends(get_administration_application),
 ) -> list[dict[str, Any]]:
-    return application.list_fonts(include_retired)
+    try:
+        return application.list_fonts(include_retired)
+    except Exception as exc:
+        _raise_font_error(exc)
+
+
+@router.get("/fonts/languages")
+def font_language_catalog(application: AdministrationApplication = Depends(get_administration_application)) -> dict[str, Any]:
+    return application.font_languages()
+
+
+@router.get("/fonts/page")
+def registered_font_page(
+    q: str = Query(default="", max_length=160), tag: str = Query(default="", max_length=40),
+    language: str = Query(default="", max_length=24), include_partial: bool = False, include_retired: bool = False,
+    offset: int = Query(default=0, ge=0, le=1000000), limit: int = Query(default=12, ge=1, le=100),
+    application: AdministrationApplication = Depends(get_administration_application),
+) -> dict[str, Any]:
+    try:
+        return application.browse_fonts({"q": q.strip(), "tag": tag, "language": language, "include_partial": include_partial,
+                                         "include_retired": include_retired, "offset": offset, "limit": limit})
+    except Exception as exc:
+        _raise_font_error(exc)
+
+
+@router.get("/fonts/facets")
+def registered_font_facets(include_retired: bool = False, application: AdministrationApplication = Depends(get_administration_application)) -> dict[str, Any]:
+    try:
+        return application.font_facets(include_retired)
+    except Exception as exc:
+        _raise_font_error(exc)
+
+
+@router.get("/fonts/selected")
+def selected_registered_fonts(ids: list[str] = Query(default=[], max_length=100), application: AdministrationApplication = Depends(get_administration_application)) -> list[dict[str, Any]]:
+    try:
+        return application.selected_fonts(ids)
+    except Exception as exc:
+        _raise_font_error(exc)
 
 
 @router.get("/fonts/google")
@@ -133,6 +174,17 @@ async def register_caption_font(
             license_name=license_name,
             created_by=created_by,
         ))
+    except Exception as exc:
+        _raise_font_error(exc)
+
+
+@router.get("/fonts/{font_id}")
+def registered_font(font_id: str, application: AdministrationApplication = Depends(get_administration_application)) -> dict[str, Any]:
+    try:
+        result = application.selected_fonts([font_id])
+        if not result:
+            raise AdministrationNotFoundError("등록된 폰트를 찾을 수 없습니다.")
+        return result[0]
     except Exception as exc:
         _raise_font_error(exc)
 

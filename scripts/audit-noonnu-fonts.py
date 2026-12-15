@@ -50,8 +50,8 @@ class Fetcher:
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(25, connect=8), follow_redirects=False,
                                         headers={"User-Agent": "Frameflow-FontSourceAudit/1.0"})
 
-    async def get(self, url, *, probe=False, refresh=False, max_bytes=3 * 1024 * 1024):
-        key = hashlib.sha256((url + ("#probe" if probe else "") + (f"#max={max_bytes}" if max_bytes != 3 * 1024 * 1024 else "")).encode()).hexdigest()
+    async def get(self, url, *, probe=False, refresh=False, max_bytes=3 * 1024 * 1024, referer=None):
+        key = hashlib.sha256((url + ("#probe" if probe else "") + (f"#max={max_bytes}" if max_bytes != 3 * 1024 * 1024 else "") + (f"#referer={referer}" if referer else "")).encode()).hexdigest()
         async with self.url_locks[key]:
             meta_path = self.root / (key + ".json")
             body_path = self.root / (key + ".body")
@@ -71,6 +71,9 @@ class Fetcher:
                             await asyncio.sleep(self.next_request[host] - time.monotonic())
                         self.next_request[host] = time.monotonic() + self.intervals[host]
                     headers = {"Accept": "application/json" if "format=json" in current else "*/*"}
+                    if referer:
+                        await asyncio.to_thread(validate_public_url, referer)
+                        headers["Referer"] = referer
                     if probe:
                         headers["Range"] = "bytes=0-4095"
                     async with self.limit:

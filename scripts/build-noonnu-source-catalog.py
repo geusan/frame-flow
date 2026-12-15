@@ -40,7 +40,7 @@ for font in catalog["fonts"]:
     checked_at = max(face["checked_at"] for face in variants)
     faces = []
     for face in variants:
-        value = {name: face[name] for name in ("key", "weight", "style", "font_family", "label", "url", "source_kind", "stylesheet_url", "archive_member", "evidence_url", "checked_at") if name in face}
+        value = {name: face[name] for name in ("key", "weight", "style", "font_family", "label", "url", "source_kind", "stylesheet_url", "archive_member", "evidence_url", "checked_at", "referer") if name in face}
         value.setdefault("source_kind", "noonnu_webfont")
         value.setdefault("evidence_url", detail["page_url"])
         faces.append(value)
@@ -64,7 +64,9 @@ summary = {"catalog_total": len(entries), "noonnu_pages_visited": len(entries), 
            "automatic_import_allowed": sum(entry["automatic_import_allowed"] for entry in entries.values()),
            "publisher_http_statuses": dict(original_statuses), "checked_at": datetime.now(timezone.utc).isoformat()}
 document = {"schema_version": "noonnu.font_sources.v1", "summary": summary, "fonts": entries}
-TARGET.write_text(json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n")
+temporary = TARGET.with_suffix(".json.tmp")
+temporary.write_text(json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n")
+temporary.replace(TARGET)
 (ROOT / "download-sources.json").write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n")
 
 rows = []

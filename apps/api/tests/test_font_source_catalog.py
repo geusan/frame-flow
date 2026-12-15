@@ -45,6 +45,7 @@ def test_archive_registration_uses_audited_member_and_preserves_source_hashes(cl
     monkeypatch.setattr(noonnu_fonts, "_download", lambda *args, **kwargs: detail_html().encode())
     monkeypatch.setattr(sources, "_public_bytes", lambda *args, **kwargs: zipped)
     noonnu_fonts._cache.clear()
+
     response = client.post("/fonts/noonnu/import", json={"font_id": 694, "variant": "400-file"})
     assert response.status_code == 201, response.text
     font = response.json()
@@ -54,6 +55,31 @@ def test_archive_registration_uses_audited_member_and_preserves_source_hashes(cl
     assert font["noonnu"]["selected_weight"] == 400
     assert client.get(f"/artifacts/{font['artifact_id']}/content").content == minimal_font()
     noonnu_fonts._cache.clear()
+
+
+def test_updated_source_catalog_is_loaded_without_restarting(monkeypatch, tmp_path):
+    import os
+    path = tmp_path / "catalog.json"
+    path.write_text('{"fonts":{"1":{"name":"First"}}}')
+    monkeypatch.setattr(sources, "SOURCE_CATALOG", path)
+    assert sources.source_catalog()["fonts"]["1"]["name"] == "First"
+    stamp = path.stat().st_mtime_ns + 1_000_000_000
+    path.write_text('{"fonts":{"1":{"name":"Updated"}}}')
+    os.utime(path, ns=(stamp, stamp))
+    assert sources.source_catalog()["fonts"]["1"]["name"] == "Updated"
+
+
+def test_publisher_referer_comes_from_checked_source_record(monkeypatch):
+    calls = []
+    entry = {"id": 1695, "name": "Publisher Face", "variants": [{"key": "400", "url": "https://publisher.example/font", "referer": "https://publisher.example/fonts"}]}
+    monkeypatch.setattr(sources, "source_catalog", lambda: {"fonts": {"1695": entry}})
+    def fetch(url, max_bytes, **kwargs):
+        calls.append((url, kwargs))
+        return minimal_font()
+    monkeypatch.setattr(sources, "_public_bytes", fetch)
+    content, _ = sources.download_audited_face(1695, "Publisher Face", "400")
+    assert content == minimal_font()
+    assert calls == [("https://publisher.example/font", {"referer": "https://publisher.example/fonts"})]
 
 
 @pytest.mark.parametrize("member", ["../font.ttf", "/font.ttf", "..\\font.ttf", "setup.exe"])

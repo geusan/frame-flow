@@ -6,6 +6,8 @@ is not the versioned Developer API. Never accept a download URL from the caller.
 from __future__ import annotations
 
 import json
+import hashlib
+import io
 import re
 import threading
 import time
@@ -13,6 +15,7 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx
+from fontTools.ttLib import TTFont
 
 from .contexts.administration.domain import (
     AdministrationNotFoundError,
@@ -21,6 +24,7 @@ from .contexts.administration.domain import (
     AdministrationValidationError,
 )
 from .font_registry import FONT_MAX_BYTES, inspect_font, inspect_font_license
+from .font_conversion import normalize_downloaded_font
 
 
 CATALOG_URL = "https://fonts.google.com/metadata/fonts"
@@ -113,16 +117,47 @@ def download_google_font(family: str, variant: str) -> dict[str, Any]:
     try:
         css = _download(css_url, max_bytes=256 * 1024).decode("utf-8")
         urls = re.findall(r"url\(\s*['\"]?([^)'\"\s]+)['\"]?\s*\)", css)
+        conversion = "none"
+        # Extreme weights can be absent from the legacy CSS API. Google's
+        # official download manifest supplies the complete variable file.
+        if not css.strip():
+            url, source = _download_official_face(family, weight, italic)
+            content, conversion = normalize_downloaded_font(source, weight=weight)
+            source_sha256 = hashlib.sha256(source).hexdigest()
+            parsed = urlsplit(url)
         # Do not silently install only one script out of a subsetted font.
-        if len(urls) != 1 or "unicode-range" in css.lower():
+        elif len(urls) != 1 or "unicode-range" in css.lower():
             raise ValueError("expected a complete static font")
-        url = urls[0]
-        parsed = urlsplit(url)
-        if (parsed.scheme != "https" or parsed.netloc != "fonts.gstatic.com"
-                or not parsed.path.startswith("/s/") or not parsed.path.endswith((".ttf", ".otf"))):
-            raise ValueError("unexpected font URL")
-        content = _download(url, max_bytes=FONT_MAX_BYTES)
+        else:
+            url = urls[0]
+            parsed = urlsplit(url)
+            if not _complete_font_url(url):
+                raise ValueError("unexpected font URL")
+            try:
+                content = _download(url, max_bytes=FONT_MAX_BYTES)
+                source_sha256 = hashlib.sha256(content).hexdigest()
+            except AdministrationPayloadTooLargeError:
+                # The legacy emoji CSS can serve a huge bitmap font; the
+                # official download provides a complete, compact COLR face.
+                url, source = _download_official_face(family, weight, italic)
+                content, conversion = normalize_downloaded_font(source, weight=weight)
+                source_sha256 = hashlib.sha256(source).hexdigest()
+                parsed = urlsplit(url)
         inspected = inspect_font(content)
+        reported_weight = inspected.weight
+        # The official CSS is the selected face's weight authority. Legacy
+        # static files clamp thin weights to 250/275, and some older families
+        # (e.g. Reenie Beanie) carry an incorrect OS/2 weight. Outlines are kept.
+        # https://github.com/google/fonts/issues/10300
+        if (inspected.weight != weight
+                and re.search(rf"font-weight\s*:\s*{weight}\s*;", css)):
+            with TTFont(io.BytesIO(content), recalcTimestamp=False, recalcBBoxes=False) as font:
+                font["OS/2"].usWeightClass = weight
+                output = io.BytesIO()
+                font.save(output, reorderTables=False)
+                content = output.getvalue()
+            conversion = "google-static-weight.v1"
+            inspected = inspect_font(content)
         if inspected.weight != weight or inspected.style != ("italic" if italic else "normal"):
             raise ValueError("downloaded face does not match the selected style")
         license_info = inspect_font_license(content)
@@ -143,5 +178,38 @@ def download_google_font(family: str, variant: str) -> dict[str, Any]:
         "license_name": license_name,
         "source_metadata": {"google_fonts": {
             "family": family, "variant": variant, "url": url, "license": license_info,
+            "category": entry["category"], "subsets": entry["subsets"],
+            "source_sha256": source_sha256, "conversion": conversion,
+            "reported_weight": reported_weight,
         }},
     }
+
+
+def _complete_font_url(url: str) -> bool:
+    parsed = urlsplit(url)
+    return (parsed.scheme == "https" and parsed.netloc == "fonts.gstatic.com"
+            and parsed.path.startswith("/s/") and parsed.path.endswith((".ttf", ".otf")))
+
+
+def _download_official_face(family: str, weight: int, italic: bool) -> tuple[str, bytes]:
+    text = _download("https://fonts.google.com/download/list?" + urlencode({"family": family}), max_bytes=2 * 1024 * 1024).decode("utf-8")
+    if text.startswith(")]}'"):
+        text = text.split("\n", 1)[1]
+    manifest = json.loads(text)
+    style_name = {100: "Thin", 200: "ExtraLight", 300: "Light", 400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold", 800: "ExtraBold", 900: "Black", 1000: "ExtraBlack"}.get(weight, "")
+    for item in manifest.get("manifest", {}).get("fileRefs", []):
+        filename = item.get("filename", "").lower()
+        variable = "variablefont" in filename
+        static_suffix = f"-{style_name}{'Italic' if italic else ''}.ttf".lower()
+        if (not variable and not filename.endswith(static_suffix)) or ("italic" in filename) != italic or not _complete_font_url(item.get("url", "")):
+            continue
+        source = _download(item["url"], max_bytes=FONT_MAX_BYTES)
+        with TTFont(io.BytesIO(source), lazy=True) as font:
+            axes = font["fvar"].axes if "fvar" in font else []
+            if any(axis.axisTag == "wght" and axis.minValue <= weight <= axis.maxValue for axis in axes):
+                return item["url"], source
+            if not variable:
+                inspected = inspect_font(source)
+                if inspected.weight == weight and inspected.style == ("italic" if italic else "normal"):
+                    return item["url"], source
+    raise ValueError("official download does not contain the requested variable style")

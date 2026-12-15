@@ -53,6 +53,7 @@ export function NoonnuFontBrowser({ fonts, onImported, onApply }: {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [resolvedFont, setResolvedFont] = useState<RegisteredFont | null>(null);
   const active = useRef(false);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
@@ -87,7 +88,18 @@ export function NoonnuFontBrowser({ fonts, onImported, onApply }: {
   }
 
   const face = detail?.variants.find((item) => item.key === variant) ?? null;
-  const registered = detail ? fonts.find((font) => font.lifecycle === "ACTIVE" && font.noonnu?.id === detail.id && font.noonnu.variant === variant) : undefined;
+  const localFont = detail ? fonts.find((font) => font.lifecycle === "ACTIVE" && (
+    (font.noonnu?.id === detail.id && font.noonnu.variant === variant)
+    || font.catalog_sources?.some((source) => source.source === "noonnu" && source.id === detail.id && source.variant === variant)
+  )) : undefined;
+  const registeredId = localFont?.id ?? detail?.registered_variants?.[variant];
+  const registered = localFont ?? (resolvedFont?.id === registeredId ? resolvedFont : undefined);
+  useEffect(() => {
+    if (!registeredId || localFont || !face?.archive_member) return;
+    const controller = new AbortController();
+    frameflowApi.getFont(registeredId, controller.signal).then((font) => { if (!controller.signal.aborted) setResolvedFont(font); }).catch(() => {});
+    return () => controller.abort();
+  }, [registeredId, localFont, face?.archive_member]);
   const previewFace = useMemo(() => face?.archive_member
     ? registered ? { ...face, url: registered.url } : null
     : face, [face, registered]);
@@ -96,14 +108,13 @@ export function NoonnuFontBrowser({ fonts, onImported, onApply }: {
     if (!detail || !face) return;
     setPending(true); setError(null); setNotice(null);
     try {
-      const font = registered ?? await frameflowApi.importNoonnuFont(detail.id, variant);
+      const font = registered ?? (registeredId ? await frameflowApi.getFont(registeredId) : await frameflowApi.importNoonnuFont(detail.id, variant));
       onImported(font);
       if (onApply) {
         await loadRegisteredFont(font);
         if (active.current) onApply(font);
       } else {
         if (active.current) setNotice(`${font.display_name} 등록 완료. 자막 편집기에서 선택할 수 있습니다.`);
-        void loadRegisteredFont(font).catch(() => {});
       }
     } catch (cause) {
       if (active.current) setError(cause instanceof Error ? cause.message : "폰트를 가져오지 못했습니다.");
@@ -128,7 +139,7 @@ export function NoonnuFontBrowser({ fonts, onImported, onApply }: {
       {!detail.can_import && <p className="noonnu-unavailable">{detail.unavailable_reason}</p>}
       <footer>
         {detail.variants.length > 0 && <NativeSelect aria-label={`${detail.name} 스타일`} disabled={pending} value={variant} onChange={(event) => { setVariant(event.target.value); setNotice(null); setError(null); }}>{detail.variants.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</NativeSelect>}
-        <div>{detail.download_page_url && <a href={detail.download_page_url} target="_blank" rel="noreferrer">원본 다운로드 <ExternalLink size={13} /></a>}<Button type="button" disabled={pending || !detail.can_import || (!onApply && Boolean(registered))} onClick={() => void importFont()}>{pending ? <LoaderCircle size={14} className="spin" /> : registered ? <Check size={14} /> : <Download size={14} />}{pending ? "준비 중…" : registered ? (onApply ? "적용" : "등록됨") : onApply ? "선택 · 적용" : "다운로드 · 적용"}</Button></div>
+        <div>{detail.download_page_url && <a href={detail.download_page_url} target="_blank" rel="noreferrer">원본 다운로드 <ExternalLink size={13} /></a>}<Button type="button" disabled={pending || !detail.can_import || (!onApply && Boolean(registeredId))} onClick={() => void importFont()}>{pending ? <LoaderCircle size={14} className="spin" /> : registeredId ? <Check size={14} /> : <Download size={14} />}{pending ? "준비 중…" : registeredId ? (onApply ? "적용" : "등록됨") : onApply ? "선택 · 적용" : "다운로드 · 적용"}</Button></div>
       </footer>
     </Card> : !error && <div className="google-font-state" role="status"><LoaderCircle size={18} className="spin" /> 스타일과 사용 범위를 불러오는 중…</div> : <>
       {!result && !error && <div className="google-font-state" role="status"><LoaderCircle size={18} className="spin" /> 눈누 검색 중…</div>}

@@ -122,6 +122,9 @@ export interface ProviderSetting {
 }
 
 export interface RegisteredFont {
+  language_support?: FontLanguageSupport | null;
+  tags: string[];
+  catalog_sources?: Array<{ source: "google" | "noonnu"; name: string; family?: string; id?: number; variant: string }>;
   id: string;
   artifact_id: string;
   profile_version: number;
@@ -148,6 +151,34 @@ export interface RegisteredFont {
   noonnu?: { id: number; name: string; variant: string; page_url: string; source_url: string; conversion: string; license: { text: string; permissions: Record<string, string> } } | null;
 }
 
+export interface FontPageQuery {
+  q?: string; tag?: string; language?: string; include_partial?: boolean; include_retired?: boolean;
+  offset: number; limit: number;
+}
+export interface FontPage { items: RegisteredFont[]; total: number; offset: number; limit: number; has_more: boolean }
+export interface FontFacets { total: number; active: number; tags: string[]; languages: Record<string, number>; partial_languages: Record<string, number>; unverified: number; revision: string }
+
+export interface FontLanguageSupport {
+  revision: string;
+  sha256: string;
+  status: "ready" | "unavailable";
+  supported: string[];
+  covered: Record<string, number>;
+}
+
+export interface FontLanguage {
+  code: string;
+  label: string;
+  sample: string;
+  required_count: number;
+}
+
+export interface FontLanguageCatalog {
+  revision: string;
+  source: string;
+  languages: FontLanguage[];
+}
+
 export interface NoonnuFontVariant {
   key: string;
   label: string;
@@ -169,6 +200,7 @@ export interface NoonnuFontFamily {
 }
 
 export interface NoonnuFontDetail {
+  registered_variants?: Record<string, string>;
   id: number;
   name: string;
   designer: string;
@@ -192,6 +224,7 @@ export interface NoonnuFontSearchResult {
 }
 
 export interface GoogleFontFamily {
+  registered_variants?: Record<string, string>;
   family: string;
   display_name: string;
   category: string;
@@ -835,6 +868,11 @@ export const frameflowApi = {
   setModelEnabled: (alias: string, enabled: boolean) => request<{ logical_alias: string; enabled: boolean }>(`/models/${encodeURIComponent(alias)}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
   syncOpenAIModels: () => request<{ added: string[]; skipped: string[]; discovered: number }>("/models/sync/openai", { method: "POST" }),
   listFonts: (includeRetired = false) => request<RegisteredFont[]>(`/fonts${includeRetired ? "?include_retired=true" : ""}`),
+  fontPage: (options: FontPageQuery, signal?: AbortSignal) => request<FontPage>(`/fonts/page?${new URLSearchParams(Object.entries(options).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { signal }),
+  fontFacets: (includeRetired = false, signal?: AbortSignal) => request<FontFacets>(`/fonts/facets?include_retired=${includeRetired}`, { signal }),
+  getFont: (id: string, signal?: AbortSignal) => request<RegisteredFont>(`/fonts/${encodeURIComponent(id)}`, { signal }),
+  selectedFonts: (ids: string[], signal?: AbortSignal) => request<RegisteredFont[]>(`/fonts/selected?${new URLSearchParams(ids.map((id) => ["ids", id]))}`, { signal }),
+  fontLanguages: () => request<FontLanguageCatalog>("/fonts/languages"),
   searchNoonnuFonts: (query: string, page = 1, signal?: AbortSignal) => request<NoonnuFontSearchResult>(`/fonts/noonnu?${new URLSearchParams({ q: query, page: String(page) })}`, { signal }),
   getNoonnuFont: (fontId: number, signal?: AbortSignal) => request<NoonnuFontDetail>(`/fonts/noonnu/${fontId}`, { signal }),
   importNoonnuFont: (fontId: number, variant: string) => request<RegisteredFont & { created: boolean }>("/fonts/noonnu/import", { method: "POST", body: JSON.stringify({ font_id: fontId, variant }) }),
@@ -852,7 +890,7 @@ export const frameflowApi = {
     if (options.license_name) body.append("license_name", options.license_name);
     return request<RegisteredFont & { created: boolean }>("/fonts", { method: "POST", body });
   },
-  updateFont: (fontId: string, payload: Partial<Pick<RegisteredFont, "display_name" | "size_adjust" | "baseline_shift" | "lifecycle" | "license_name">>) => request<RegisteredFont>(`/fonts/${encodeURIComponent(fontId)}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  updateFont: (fontId: string, payload: Partial<Pick<RegisteredFont, "display_name" | "size_adjust" | "baseline_shift" | "lifecycle" | "license_name" | "tags">>) => request<RegisteredFont>(`/fonts/${encodeURIComponent(fontId)}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listProviderSettings: () => request<ProviderSetting[]>("/settings/providers"),
   updateProviderSettings: (provider: ProviderSetting["provider"], payload: { enabled: boolean; auth_method?: string; values: Record<string, string>; clear_fields?: string[] }) => request<ProviderSetting>(`/settings/providers/${provider}`, { method: "PUT", body: JSON.stringify(payload) }),
   createExperiment: (payload: CreateExperimentInput) => request<ExperimentRun>("/experiments", { method: "POST", body: JSON.stringify(payload) }),

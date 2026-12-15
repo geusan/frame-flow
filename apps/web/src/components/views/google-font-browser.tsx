@@ -20,6 +20,7 @@ function variantLabel(variant: string): string {
 function findRegisteredFont(fonts: RegisteredFont[], family: string, variant: string): RegisteredFont | undefined {
   return fonts.find((font) => font.lifecycle === "ACTIVE" && (
     (font.google_fonts?.family === family && font.google_fonts.variant === variant)
+    || font.catalog_sources?.some((source) => source.source === "google" && source.family === family && source.variant === variant)
     || (font.family_name === family && font.weight === Number.parseInt(variant, 10) && font.style === (variant.endsWith("i") ? "italic" : "normal"))
   ));
 }
@@ -37,7 +38,7 @@ function GoogleFontCard({ family, fonts, importing, selectable, onImport }: {
   const weight = Number.parseInt(variant, 10);
   const italic = variant.endsWith("i");
   const sample = family.subsets.includes("korean") ? "당신의 이야기를 담는 글꼴" : "Every story starts here.";
-  const installed = Boolean(findRegisteredFont(fonts, family.family, variant));
+  const installed = Boolean(family.registered_variants?.[variant] || findRegisteredFont(fonts, family.family, variant));
 
   useEffect(() => {
     let active = true;
@@ -131,7 +132,8 @@ export function GoogleFontBrowser({ fonts, onImported, onApply }: {
     setNotice(null);
     try {
       const existing = findRegisteredFont(fonts, family, variant);
-      const font = existing ?? await frameflowApi.importGoogleFont(family, variant);
+      const registeredId = result?.items.find((item) => item.family === family)?.registered_variants?.[variant];
+      const font = existing ?? (registeredId ? await frameflowApi.getFont(registeredId) : await frameflowApi.importGoogleFont(family, variant));
       onImported(font);
       if (onApply) {
         await loadRegisteredFont(font);
@@ -140,7 +142,6 @@ export function GoogleFontBrowser({ fonts, onImported, onApply }: {
         if (mounted.current) onApply(font);
       } else {
         if (mounted.current) setNotice(`${font.display_name} 등록 완료. Caption Designer에서 바로 선택할 수 있습니다.`);
-        void loadRegisteredFont(font).catch(() => {});
       }
     } catch (error) {
       if (mounted.current) setImportError(error instanceof Error ? error.message : "폰트 다운로드에 실패했습니다.");

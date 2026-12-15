@@ -83,6 +83,8 @@ def test_import_persists_original_face_provenance_and_deduplicates(client, upstr
     repeated = client.post("/fonts/google/import", json=payload).json()
     assert repeated["created"] is False
     assert repeated["id"] == font["id"]
+    catalog = client.get('/fonts/google', params={"q": "Frameflow Test Sans"}).json()
+    assert catalog['items'][0]['registered_variants']['400'] == font['id']
     assert client.get("/fonts").json()[0]["id"] == font["id"]
     assert client.get(f"/artifacts/{font['artifact_id']}/content").content == state["font"]
     with SessionLocal() as db:
@@ -153,6 +155,30 @@ def test_invalid_binary_and_wrong_style_are_not_registered(client, upstream):
     state["font"] = minimal_font()
     assert client.post("/fonts/google/import", json={"family": "Frameflow Test Sans", "variant": "700i"}).status_code == 502
     assert client.get("/fonts").json() == []
+
+
+@pytest.mark.parametrize("weight,reported", [(100, 250), (200, 275), (400, 500)])
+def test_google_weight_is_corrected_only_with_css_evidence(client, upstream, weight, reported):
+    from copy import deepcopy
+    from fontTools.ttLib import TTFont
+    import io
+    state, _ = upstream
+    state["catalog"] = deepcopy(CATALOG)
+    state["catalog"]["familyMetadataList"][0]["fonts"][str(weight)] = {}
+    with TTFont(io.BytesIO(minimal_font()), recalcTimestamp=False, recalcBBoxes=False) as face:
+        face["OS/2"].usWeightClass = reported
+        stream = io.BytesIO()
+        face.save(stream)
+        state["font"] = stream.getvalue()
+    payload = {"family": "Frameflow Test Sans", "variant": str(weight)}
+    assert client.post("/fonts/google/import", json=payload).status_code == 502
+    state["css"] = CSS.replace("src:", f"font-weight:{weight};src:")
+    imported = client.post("/fonts/google/import", json=payload)
+    assert imported.status_code == 201, imported.text
+    assert imported.json()["weight"] == weight
+    assert imported.json()["google_fonts"]["reported_weight"] == reported
+    assert imported.json()["google_fonts"]["conversion"] == "google-static-weight.v1"
+    assert imported.json()["google_fonts"]["source_sha256"] == hashlib.sha256(state["font"]).hexdigest()
 
 
 def test_catalog_outage_and_bad_format_are_retryable(client, upstream):

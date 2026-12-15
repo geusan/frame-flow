@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
+import logging
 from typing import Any, Callable
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 
 from ...contexts.administration.application import (
     FontRegistrationCommand,
@@ -33,7 +35,9 @@ from ...database import (
     WorkflowDefinitionRecord,
 )
 from ...domain import NodeStatus
-from ...font_registry import FONT_MAX_BYTES, inspect_font, list_fonts, register_font, update_font_profile
+from ...font_registry import FONT_MAX_BYTES, inspect_font, list_fonts, register_font, update_font_profile, get_fonts_by_ids
+from ...font_browsing import browse_fonts, font_facets, registered_catalog_variants
+from ...font_languages import language_catalog
 from ...google_fonts import download_google_font, search_google_fonts
 from ...noonnu_fonts import download_noonnu_font, get_noonnu_font, search_noonnu_fonts
 from ...project_skills import (
@@ -54,6 +58,7 @@ from ...provider_settings import (
     provider_settings_payload,
     update_provider_settings,
 )
+
 from ...service import audit
 from ...storage import get_storage
 from ...video_downloaders import configured_video_downloader_name
@@ -64,11 +69,35 @@ class SqlAlchemyAdministrationOperations:
         self._session_factory = session_factory
 
     def list_fonts(self, include_retired: bool) -> list[dict[str, Any]]:
-        with self._session_factory() as db:
-            return list_fonts(db, include_retired=include_retired)
+        return self._read_fonts(lambda db: list_fonts(db, include_retired=include_retired))
+
+    def _read_fonts(self, operation):
+        try:
+            with self._session_factory() as db:
+                return operation(db)
+        except SQLAlchemyError as exc:
+            logging.getLogger(__name__).exception("Font registry listing failed")
+            detail = ("서버 저장 공간이 부족해 폰트 목록을 불러오지 못했습니다."
+                      if getattr(getattr(exc, "orig", None), "sqlstate", None) == "53100"
+                      else "폰트 목록을 불러오지 못했습니다. 잠시 후 새로고침해 주세요.")
+            raise AdministrationUnavailableError(detail) from exc
+
+    def browse_fonts(self, options: dict[str, Any]) -> dict[str, Any]:
+        return self._read_fonts(lambda db: browse_fonts(db, **options))
+
+    def font_facets(self, include_retired: bool) -> dict[str, Any]:
+        return self._read_fonts(lambda db: font_facets(db, include_retired=include_retired))
+
+    def selected_fonts(self, ids: list[str]) -> list[dict[str, Any]]:
+        return self._read_fonts(lambda db: get_fonts_by_ids(db, ids))
+
+    def font_languages(self) -> dict[str, Any]:
+        return language_catalog()
 
     def search_google_fonts(self, query: str, korean_only: bool, offset: int, limit: int) -> dict[str, Any]:
-        return search_google_fonts(query, korean_only, offset, limit)
+        result = search_google_fonts(query, korean_only, offset, limit)
+        installed = self._read_fonts(lambda db: registered_catalog_variants(db, "google", [item["family"] for item in result["items"]]))
+        return {**result, "items": [{**item, "registered_variants": installed.get(item["family"], {})} for item in result["items"]]}
 
     def import_google_font(self, family: str, variant: str) -> dict[str, Any]:
         downloaded = download_google_font(family, variant)
@@ -78,7 +107,9 @@ class SqlAlchemyAdministrationOperations:
         return search_noonnu_fonts(query, page)
 
     def get_noonnu_font(self, font_id: int) -> dict[str, Any]:
-        return get_noonnu_font(font_id)
+        detail = get_noonnu_font(font_id)
+        installed = self._read_fonts(lambda db: registered_catalog_variants(db, "noonnu", [str(font_id)]))
+        return {**detail, "registered_variants": installed.get(str(font_id), {})}
 
     def import_noonnu_font(self, font_id: int, variant: str) -> dict[str, Any]:
         return self.register_font(FontRegistrationCommand(**download_noonnu_font(font_id, variant), created_by="local-user"))
@@ -91,7 +122,7 @@ class SqlAlchemyAdministrationOperations:
         if not command.content:
             raise AdministrationValidationError("font file is empty")
         if len(command.content) > FONT_MAX_BYTES:
-            raise AdministrationPayloadTooLargeError("font file exceeds the 24 MB limit")
+            raise AdministrationPayloadTooLargeError("font file exceeds the 96 MB limit")
         with self._session_factory() as db:
             try:
                 inspect_font(command.content)

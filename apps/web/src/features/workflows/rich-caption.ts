@@ -10,6 +10,19 @@ export interface RichCaptionDocument {
   };
 }
 
+export function captionFontIds(document: RichCaptionDocument): string[] {
+  const ids = new Set<string>();
+  if (document.default_style.font_id) ids.add(document.default_style.font_id);
+  function visit(node: JSONContent) {
+    for (const mark of node.marks ?? []) {
+      if (mark.type === "textStyle" && typeof mark.attrs?.fontId === "string" && mark.attrs.fontId) ids.add(mark.attrs.fontId);
+    }
+    for (const child of node.content ?? []) visit(child);
+  }
+  visit(document.content);
+  return [...ids];
+}
+
 export interface RichCaptionRun {
   text: string;
   bold: boolean;
@@ -58,7 +71,7 @@ export function richCaptionDocumentFromSrt(srt: string | undefined, fontSize: nu
     paragraphs.push({ type: "paragraph", content });
   }
   if (!paragraphs.length) {
-    paragraphs.push({ type: "paragraph", content: [{ type: "text", text: "[00:00-00:03] 첫 번째 자막을 입력하세요" }] });
+    paragraphs.push({ type: "paragraph", content: [] });
   }
   return {
     schema_version: "caption.document.v1",

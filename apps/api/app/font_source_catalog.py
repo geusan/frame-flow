@@ -24,10 +24,14 @@ ARCHIVE_MAX_BYTES = 96 * 1024 * 1024
 
 
 @lru_cache(maxsize=1)
+def _read_source_catalog(path: str, modified_ns: int) -> dict[str, Any]:
+    return json.loads(Path(path).read_text())
+
+
 def source_catalog() -> dict[str, Any]:
     if not SOURCE_CATALOG.exists():
         return {"fonts": {}, "summary": {}}
-    return json.loads(SOURCE_CATALOG.read_text())
+    return _read_source_catalog(str(SOURCE_CATALOG), SOURCE_CATALOG.stat().st_mtime_ns)
 
 
 def audited_font_source(font_id: int, name: str | None = None) -> dict[str, Any] | None:
@@ -37,10 +41,14 @@ def audited_font_source(font_id: int, name: str | None = None) -> dict[str, Any]
     return None
 
 
-def _public_bytes(url: str, max_bytes: int) -> bytes:
+def _public_bytes(url: str, max_bytes: int, *, referer: str | None = None) -> bytes:
     try:
+        headers = {"User-Agent": "Frameflow-Fonts/1.0"}
+        if referer:
+            validate_public_url(referer)
+            headers["Referer"] = referer
         with httpx.Client(timeout=httpx.Timeout(60, connect=10), follow_redirects=False,
-                          headers={"User-Agent": "Frameflow-Fonts/1.0"}) as client:
+                          headers=headers) as client:
             for _ in range(6):
                 validate_public_url(url)
                 with client.stream("GET", url) as response:
@@ -78,11 +86,11 @@ def unpack_font_archive(content: bytes, member_name: str) -> bytes:
             if member.flag_bits & 1:
                 raise AdministrationValidationError("암호화된 폰트 압축파일은 자동 등록할 수 없습니다.")
             if member.file_size > FONT_MAX_BYTES:
-                raise AdministrationPayloadTooLargeError("압축파일의 폰트가 24 MB를 초과합니다.")
+                raise AdministrationPayloadTooLargeError("압축파일의 폰트가 96 MB를 초과합니다.")
             with package.open(member) as stream:
                 font = stream.read(FONT_MAX_BYTES + 1)
             if len(font) > FONT_MAX_BYTES:
-                raise AdministrationPayloadTooLargeError("압축 해제한 폰트가 24 MB를 초과합니다.")
+                raise AdministrationPayloadTooLargeError("압축 해제한 폰트가 96 MB를 초과합니다.")
             return font
     except (zipfile.BadZipFile, KeyError, RuntimeError) as exc:
         raise AdministrationValidationError("확인된 폰트를 압축파일에서 찾지 못했습니다. 원본 파일을 확인해 주세요.") from exc
@@ -94,7 +102,8 @@ def download_audited_face(font_id: int, name: str, variant: str) -> tuple[bytes,
     if face is None:
         raise AdministrationValidationError("확인되지 않은 제작사 다운로드 경로입니다.")
     archive_member = face.get("archive_member")
-    source = _public_bytes(face["url"], ARCHIVE_MAX_BYTES if archive_member else FONT_MAX_BYTES)
+    options = {"referer": face["referer"]} if face.get("referer") else {}
+    source = _public_bytes(face["url"], ARCHIVE_MAX_BYTES if archive_member else FONT_MAX_BYTES, **options)
     metadata = {"source_url": face["url"], "evidence_url": face.get("evidence_url"), "source_checked_at": face.get("checked_at")}
     if archive_member:
         metadata.update({"archive_member": archive_member, "archive_sha256": hashlib.sha256(source).hexdigest()})

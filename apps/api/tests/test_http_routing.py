@@ -126,6 +126,11 @@ SETTINGS_OPERATIONS = {
 
 FONT_OPERATIONS = {
     ("GET", "/fonts"),
+    ("GET", "/fonts/languages"),
+    ("GET", "/fonts/page"),
+    ("GET", "/fonts/facets"),
+    ("GET", "/fonts/selected"),
+    ("GET", "/fonts/{font_id}"),
     ("POST", "/fonts"),
     ("GET", "/fonts/google"),
     ("POST", "/fonts/google/import"),

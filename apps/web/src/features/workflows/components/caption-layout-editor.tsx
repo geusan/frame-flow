@@ -11,6 +11,7 @@ import { CaptionFontPicker } from "@/features/workflows/components/caption-font-
 import { VideoPlayer } from "@/components/ui/video-player";
 import {
   captionCues,
+  captionFontIds,
   captionDocumentErrors,
   richCaptionDocumentFromSrt,
   richCaptionDocumentIsEmpty,
@@ -35,7 +36,7 @@ interface CaptionLayoutEditorProps {
   captionDocument?: RichCaptionDocument;
   richText?: boolean;
   layoutControls?: boolean;
-  onChange: (value: CaptionLayoutValue) => void;
+  onChange: (value: CaptionLayoutValue, document?: RichCaptionDocument) => void;
   onCaptionDocumentChange?: (document: RichCaptionDocument) => void;
 }
 
@@ -119,7 +120,6 @@ export function CaptionLayoutEditor({
   const dragRef = useRef<DragGesture | null>(null);
   const draftRef = useRef(value);
   const documentRef = useRef(initialDocument);
-  const emittedInitialRef = useRef(false);
 
   const emitDocument = useCallback((next: RichCaptionDocument) => {
     documentRef.current = next;
@@ -170,22 +170,20 @@ export function CaptionLayoutEditor({
   }, [editor, emitDocument]);
 
   useEffect(() => {
-    if (emittedInitialRef.current) return;
-    emittedInitialRef.current = true;
-    if (richText) onCaptionDocumentChange?.(initialDocument);
-  }, [initialDocument, onCaptionDocumentChange, richText]);
-
-  useEffect(() => {
-    let active = true;
-    frameflowApi.listFonts()
-      .then(async (records) => {
-        if (!active) return;
-        setFonts(records);
-        const usedIds = new Set(captionCues(documentRef.current).flatMap((cue) => cue.runs.map((run) => run.fontId)));
-        await Promise.allSettled(records.filter((font) => usedIds.has(font.id)).map(loadRegisteredFont));
-      })
-      .catch((error: unknown) => { if (active) setFontError(error instanceof Error ? error.message : "등록 글꼴을 불러오지 못했습니다."); });
-    return () => { active = false; };
+    const controller = new AbortController();
+    const ids = captionFontIds(documentRef.current);
+    async function loadUsedFonts() {
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const batch = ids.slice(offset, offset + 100);
+        const records = await frameflowApi.selectedFonts(batch, controller.signal);
+        if (controller.signal.aborted) return;
+        setFonts((current) => [...current.filter((font) => !records.some((record) => record.id === font.id)), ...records]);
+        if (records.length !== batch.length) setFontError("일부 자막 글꼴 정보를 찾지 못했습니다.");
+        await Promise.allSettled(records.map(loadRegisteredFont));
+      }
+    }
+    void loadUsedFonts().catch((error: unknown) => { if (!controller.signal.aborted) setFontError(error instanceof Error ? error.message : "등록 글꼴을 불러오지 못했습니다."); });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
@@ -255,8 +253,14 @@ export function CaptionLayoutEditor({
   const setVertical = (y: number) => updateDraft({ ...draftRef.current, y }, true);
   const setDefaultFontSize = (fontSize: number) => {
     const next = { ...draftRef.current, fontSize };
-    updateDraft(next, true);
-    emitDocument(buildDocument(documentRef.current.content, documentRef.current, fontSize));
+    updateDraft(next);
+    const document = richText && !richCaptionDocumentIsEmpty(documentRef.current)
+      ? buildDocument(documentRef.current.content, documentRef.current, fontSize) : undefined;
+    if (document) {
+      documentRef.current = document;
+      setDocumentValue(document);
+    }
+    onChange(next, document);
   };
 
   const applyFont = (font: RegisteredFont | null) => {

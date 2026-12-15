@@ -48,6 +48,18 @@ class AdministrationApplication:
     def list_fonts(self, include_retired: bool = False) -> list[dict[str, Any]]:
         return self._operations.list_fonts(include_retired)
 
+    def browse_fonts(self, options: dict[str, Any]) -> dict[str, Any]:
+        return self._operations.browse_fonts(options)
+
+    def font_facets(self, include_retired: bool = False) -> dict[str, Any]:
+        return self._operations.font_facets(include_retired)
+
+    def selected_fonts(self, ids: list[str]) -> list[dict[str, Any]]:
+        return self._operations.selected_fonts(ids)
+
+    def font_languages(self) -> dict[str, Any]:
+        return self._operations.font_languages()
+
     def search_google_fonts(self, query: str, korean_only: bool, offset: int, limit: int) -> dict[str, Any]:
         return self._operations.search_google_fonts(query, korean_only, offset, limit)
 
