@@ -69,6 +69,7 @@ RUN_OPERATIONS = {
 
 ARTIFACT_OPERATIONS = {
     ("GET", "/artifacts"),
+    ("GET", "/artifacts/page"),
     ("GET", "/characters"),
     ("POST", "/characters/{character_id}/lora-training"),
     ("GET", "/characters/{character_id}/lora-training"),
@@ -90,6 +91,7 @@ REFERENCE_OPERATIONS = {
     ("POST", "/references/inspect"),
     ("POST", "/references/import"),
     ("GET", "/references"),
+    ("GET", "/references/page"),
     ("POST", "/reference-sets"),
 }
 

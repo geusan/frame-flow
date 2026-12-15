@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ...contexts.references.application import (
     CreateReferenceSetCommand,
@@ -55,6 +55,18 @@ def import_reference(
         )
     except ReferenceValidationError as exc:
         _raise_reference_http_error(exc)
+
+
+@router.get("/references/page")
+def list_references_page(
+    limit: int = Query(default=24, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    q: str = Query(default=""),
+    rights: str = Query(default="all"),
+    status: str = Query(default="all"),
+    application: ReferenceApplication = Depends(get_reference_application),
+) -> dict[str, Any]:
+    return application.list_references_page(limit, offset, q, rights, status)
 
 
 @router.get("/references")

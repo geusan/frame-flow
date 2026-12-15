@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   Camera,
   CircleCheck,
@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 
 import { VideoPlayer, type VideoPlayerHandle } from "@/components/ui/video-player";
+import { LibraryPagination } from "@/components/shared/library-pagination";
+import { LIBRARY_PAGE_SIZE, useLibraryPage, useSelectedLibraryAsset } from "@/lib/use-library-page";
 import { SearchField } from "@/components/shared/search-field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -426,57 +428,24 @@ export function AssetLibrary({
   onOpenImages?: () => void;
   onEditImage?: (artifactId: string) => void;
 }) {
-  const [assets, setAssets] = useState<ArtifactListItem[]>([]);
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [capturedAsset, setCapturedAsset] = useState<CapturedFrameArtifact | null>(null);
   const [inspectedAsset, setInspectedAsset] = useState<ArtifactListItem | null>(null);
 
-  const loadAssets = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const items = await frameflowApi.listAllArtifacts(["Image", "Video", "FinalVideo"]);
-      setAssets(items);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Asset loading failed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    frameflowApi.listAllArtifacts(["Image", "Video", "FinalVideo"])
-      .then((items) => {
-        if (!active) return;
-        setAssets(items);
-      })
-      .catch((loadError) => { if (active) setError(loadError instanceof Error ? loadError.message : "Asset loading failed"); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
-
-  const visibleAssets = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-    return assets.filter((asset) => {
-      const matchesTab = tab === "images" ? asset.type === "Image" : isVideo(asset);
-      return matchesTab && (!normalizedQuery || `${asset.filename} ${asset.source} ${asset.type}`.toLowerCase().includes(normalizedQuery));
-    });
-  }, [assets, query, tab]);
-
-  const selectedAsset = useMemo(
-    () => selectedAssetId ? assets.find((asset) => asset.id === selectedAssetId) ?? null : null,
-    [assets, selectedAssetId],
-  );
+  const fetchPage = useCallback((offset: number, signal: AbortSignal) => frameflowApi.artifactPage(tab === "images" ? ["Image"] : ["Video", "FinalVideo"], query, offset, LIBRARY_PAGE_SIZE, signal), [tab, query]);
+  const listing = useLibraryPage(JSON.stringify([tab, query]), fetchPage);
+  const { loading, reload: loadAssets } = listing;
+  const visibleAssets = listing.data?.items ?? [];
+  const detail = useSelectedLibraryAsset(selectedAssetId);
+  const selectedAsset = visibleAssets.find((asset) => asset.id === selectedAssetId) ?? detail.asset;
+  const error = listing.error || detail.error;
   const sceneSearchAsset = selectedAsset && isVideo(selectedAsset) ? selectedAsset : null;
   const previewedImage = selectedAsset?.type === "Image" ? selectedAsset : null;
 
   const handleCaptured = useCallback((captured: CapturedFrameArtifact) => {
-    setAssets((current) => [captured, ...current.filter((asset) => asset.id !== captured.id)]);
+    loadAssets();
     setCapturedAsset(captured);
-  }, []);
+  }, [loadAssets]);
 
   return (
     <div className="view-page asset-page">
@@ -498,6 +467,7 @@ export function AssetLibrary({
           {visibleAssets.map((asset) => <AssetCard asset={asset} onInspect={() => setInspectedAsset(asset)} onOpenVideo={() => onOpenAsset(asset.id)} onOpenImage={() => onOpenAsset(asset.id)} key={asset.id} />)}
         </div>
       )}
+      <LibraryPagination page={listing.page} total={listing.data?.total} loading={loading} onPageChange={listing.setPage} />
       {inspectedAsset && <AssetLineageDrawer asset={inspectedAsset} onClose={() => setInspectedAsset(null)} key={inspectedAsset.id} />}
       {sceneSearchAsset && <SceneSearchDialog asset={sceneSearchAsset} onClose={onCloseAsset} onCaptured={handleCaptured} key={sceneSearchAsset.id} />}
       {previewedImage && <ImagePreviewDialog asset={previewedImage} onClose={onCloseAsset} onEdit={onEditImage ? () => onEditImage(previewedImage.id) : undefined} key={previewedImage.id} />}

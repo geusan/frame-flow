@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...contexts.references.application import (
@@ -171,19 +171,42 @@ class LegacySqlAlchemyReferenceOperations:
             }
 
     def list_references(self) -> list[dict[str, Any]]:
+        return self._list_references()["items"]
+
+    def list_references_page(self, limit: int, offset: int, q: str = "", rights: str = "all", status: str = "all") -> dict[str, Any]:
+        return self._list_references(limit, offset, q, rights, status)
+
+    def _list_references(self, limit: int | None = None, offset: int = 0, q: str = "", rights: str = "all", status: str = "all") -> dict[str, Any]:
         with self._session_factory() as db:
-            rows = db.scalars(
-                select(ReferenceRecord).order_by(ReferenceRecord.created_at.desc())
-            ).all()
+            statement = select(ReferenceRecord)
+            if q.strip():
+                statement = statement.where(func.lower(ReferenceRecord.title + " " + ReferenceRecord.creator).contains(q.strip().lower(), autoescape=True))
+            if rights != "all":
+                statement = statement.where(ReferenceRecord.rights_basis == rights)
+            if status != "all":
+                statement = statement.where(ReferenceRecord.status == status)
+            total = db.scalar(select(func.count()).select_from(statement.subquery()))
+            statement = statement.order_by(ReferenceRecord.created_at.desc(), ReferenceRecord.id.desc())
+            if limit is not None:
+                offset = min(offset, max(0, ((total - 1) // limit) * limit))
+                statement = statement.offset(offset).limit(limit)
+            rows = db.scalars(statement).all()
+            stats = dict(db.execute(select(ReferenceRecord.status, func.count()).group_by(ReferenceRecord.status)).all())
+            summary = {
+                "total": sum(stats.values()),
+                "ready": stats.get("ready", 0) + stats.get("analyzed", 0),
+                "processing": stats.get("processing", 0),
+                "approved": db.scalar(select(func.count()).select_from(ReferenceRecord).where(ReferenceRecord.allow_generation_input.is_(True))),
+            }
             thumbnails = db.scalars(
-                select(ArtifactRecord).where(ArtifactRecord.type == "Thumbnail")
+                select(ArtifactRecord).where(ArtifactRecord.type == "Thumbnail", ArtifactRecord.metadata_json["reference_id"].as_string().in_([row.id for row in rows]))
             ).all()
             thumbnail_by_reference = {
                 str(artifact.metadata_json.get("reference_id")): artifact.id
                 for artifact in thumbnails
                 if artifact.metadata_json.get("reference_id")
             }
-            return [
+            items = [
                 {
                     "id": row.id,
                     "created_at": row.created_at,
@@ -202,6 +225,8 @@ class LegacySqlAlchemyReferenceOperations:
                 }
                 for row in rows
             ]
+
+            return {"items": items, "total": total, "offset": offset, "limit": limit, "has_more": offset + len(items) < total, "summary": summary}
 
     def create_set(self, command: CreateReferenceSetCommand) -> dict[str, Any]:
         with self._session_factory() as db:

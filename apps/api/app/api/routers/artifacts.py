@@ -66,6 +66,17 @@ ARTIFACT_ERRORS = (
 )
 
 
+@router.get("/artifacts/page")
+def list_artifacts_page(
+    types: str = Query(default="Image,Video,FinalVideo"),
+    limit: int = Query(default=24, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    q: str = Query(default=""),
+    application: ArtifactApplication = Depends(get_artifact_application),
+) -> dict[str, Any]:
+    return application.list_artifacts_page(types, limit, offset, q)
+
+
 @router.get("/artifacts")
 def list_artifacts(
     types: str = Query(default="Image,Video,Audio,Text,FinalVideo"),

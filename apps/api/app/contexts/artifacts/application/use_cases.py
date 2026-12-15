@@ -55,6 +55,9 @@ class ArtifactApplication:
     def __init__(self, operations: "ArtifactOperations") -> None:
         self._operations = operations
 
+    def list_artifacts_page(self, types: str, limit: int, offset: int, q: str = "") -> dict[str, Any]:
+        return self._operations.list_artifacts_page(types, limit, offset, q)
+
     def list_artifacts(self, types: str, limit: int, offset: int) -> list[dict[str, Any]]:
         return self._operations.list_artifacts(types, limit, offset)
 

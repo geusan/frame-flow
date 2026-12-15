@@ -15,6 +15,8 @@ from .use_cases import (
 
 
 class ArtifactOperations(Protocol):
+    def list_artifacts_page(self, types: str, limit: int, offset: int, q: str = "") -> dict[str, Any]: ...
+
     def list_artifacts(
         self,
         types: str,

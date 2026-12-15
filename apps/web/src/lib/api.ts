@@ -602,6 +602,15 @@ export interface ArtifactListItem {
   url: string;
 }
 
+export interface LibraryPage<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+  summary?: { total: number; ready: number; processing: number; approved: number };
+}
+
 export interface ArtifactDetail {
   id: string;
   created_at: string;
@@ -804,6 +813,14 @@ export const frameflowApi = {
   deleteWorkflowAnnotation: (annotationId: string) => request<void>(`/workflow-annotations/${annotationId}`, { method: "DELETE" }),
   runWorkflow: (workflowId: string, payload: { version?: number; inputs: Record<string, unknown> }) => request<CanvasRunRecord>(`/workflows/${workflowId}/runs`, { method: "POST", body: JSON.stringify(payload) }),
   inspectReferences: (urls: string[]) => request<InspectResult[]>("/references/inspect", { method: "POST", body: JSON.stringify({ urls }) }),
+  referencePage: (options: { q: string; rights: string; status: string; offset: number; limit: number }, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ ...options, offset: String(options.offset), limit: String(options.limit) });
+    return request<LibraryPage<ReferenceRecord>>(`/references/page?${query}`, { signal });
+  },
+  artifactPage: (types: ArtifactListItem["type"][], q: string, offset: number, limit: number, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ types: types.join(","), q, offset: String(offset), limit: String(limit) });
+    return request<LibraryPage<ArtifactListItem>>(`/artifacts/page?${query}`, { signal });
+  },
   listReferences: () => request<ReferenceRecord[]>("/references"),
   importReference: (metadata: InspectResult, rightsBasis: ReferenceRecord["rights_basis"] = "analysis_only") => request<{ reference_id: string; deduplicated: boolean; artifact_ids: string[] }>("/references/import", { method: "POST", body: JSON.stringify({ metadata, rights_basis: rightsBasis, allow_generation_input: ["owned", "licensed", "creative_commons"].includes(rightsBasis), allow_direct_asset_use: ["owned", "licensed"].includes(rightsBasis) }) }),
   createReferenceSet: (name: string, referenceIds: string[]) => request<{ id: string; name: string; reference_ids: string[] }>("/reference-sets", { method: "POST", body: JSON.stringify({ name, reference_ids: referenceIds }) }),

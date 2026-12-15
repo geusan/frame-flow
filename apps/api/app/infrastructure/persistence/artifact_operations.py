@@ -7,7 +7,7 @@ import mimetypes
 import re
 from typing import Any, Callable, Literal
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from ...artifact_lineage import artifact_lineage_graph
@@ -73,12 +73,26 @@ class LegacySqlAlchemyArtifactOperations:
         limit: int,
         offset: int,
     ) -> list[dict[str, Any]]:
+        return self._list_artifacts(types, limit, offset)["items"]
+
+    def list_artifacts_page(self, types: str, limit: int, offset: int, q: str = "") -> dict[str, Any]:
+        return self._list_artifacts(types, limit, offset, q, paginated=True)
+
+    def _list_artifacts(self, types: str, limit: int, offset: int, q: str = "", *, paginated: bool = False) -> dict[str, Any]:
         requested = {value.strip() for value in types.split(",") if value.strip()}
         with self._session_factory() as db:
+            statement = select(ArtifactRecord).where(ArtifactRecord.type.in_(requested))
+            if q.strip():
+                metadata = ArtifactRecord.metadata_json
+                filename = func.coalesce(func.nullif(metadata["filename"].as_string(), ""), func.nullif(metadata["output"]["title"].as_string(), ""), ArtifactRecord.type + " · " + func.substr(ArtifactRecord.id, 1, 10))
+                source = func.coalesce(func.nullif(metadata["source"].as_string(), ""), case((ArtifactRecord.producer_node_run_id.is_not(None) | metadata["experiment_id"].as_string().is_not(None), "generated"), else_="artifact"))
+                statement = statement.where(func.lower(filename + " " + source + " " + ArtifactRecord.type).contains(q.strip().lower(), autoescape=True))
+            total = db.scalar(select(func.count()).select_from(statement.subquery())) if paginated else 0
+            if paginated:
+                offset = min(offset, max(0, ((total - 1) // limit) * limit))
             rows = db.scalars(
-                select(ArtifactRecord)
-                .where(ArtifactRecord.type.in_(requested))
-                .order_by(ArtifactRecord.created_at.desc())
+                statement
+                .order_by(ArtifactRecord.created_at.desc(), ArtifactRecord.id.desc())
                 .offset(offset)
                 .limit(limit)
             ).all()
@@ -122,7 +136,7 @@ class LegacySqlAlchemyArtifactOperations:
                         "url": artifact_content_url(playback_id),
                     }
                 )
-            return result
+            return {"items": result, "total": total, "offset": offset, "limit": limit, "has_more": offset + len(result) < total}
 
     def list_characters(self) -> list[dict[str, Any]]:
         with self._session_factory() as db:

@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { Download, ExternalLink, FileAudio, RefreshCw, Waves, X } from "lucide-react";
 
+import { LibraryPagination } from "@/components/shared/library-pagination";
+import { LIBRARY_PAGE_SIZE, useLibraryPage, useSelectedLibraryAsset } from "@/lib/use-library-page";
 import { SearchField } from "@/components/shared/search-field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -55,37 +57,15 @@ function AudioDetail({ asset, onClose }: { asset: ArtifactListItem; onClose: () 
 }
 
 export function AudioLibrary({ selectedAssetId, onOpenAsset, onCloseAsset }: { selectedAssetId?: string; onOpenAsset: (artifactId: string) => void; onCloseAsset: () => void }) {
-  const [assets, setAssets] = useState<ArtifactListItem[]>([]);
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
-  const loadAssets = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setAssets(await frameflowApi.listAllArtifacts(["Audio"]));
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Audio asset loading failed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    frameflowApi.listAllArtifacts(["Audio"])
-      .then((items) => { if (active) setAssets(items); })
-      .catch((loadError) => { if (active) setError(loadError instanceof Error ? loadError.message : "Audio asset loading failed"); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
-
-  const visibleAssets = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    return assets.filter((asset) => !normalized || `${asset.filename} ${asset.source}`.toLowerCase().includes(normalized));
-  }, [assets, query]);
-  const selectedAsset = selectedAssetId ? assets.find((asset) => asset.id === selectedAssetId) : undefined;
+  const fetchPage = useCallback((offset: number, signal: AbortSignal) => frameflowApi.artifactPage(["Audio"], query, offset, LIBRARY_PAGE_SIZE, signal), [query]);
+  const listing = useLibraryPage(query, fetchPage);
+  const { loading, reload: loadAssets } = listing;
+  const visibleAssets = listing.data?.items ?? [];
+  const detail = useSelectedLibraryAsset(selectedAssetId);
+  const selectedAsset = visibleAssets.find((asset) => asset.id === selectedAssetId) ?? detail.asset;
+  const error = listing.error || detail.error;
 
   return <div className="view-page asset-page audio-asset-page">
     <div className="asset-toolbar asset-toolbar-simple">
@@ -106,6 +86,7 @@ export function AudioLibrary({ selectedAssetId, onOpenAsset, onCloseAsset }: { s
       </article>)}
     </div>}
 
+    <LibraryPagination page={listing.page} total={listing.data?.total} loading={loading} onPageChange={listing.setPage} />
     {selectedAsset && <AudioDetail asset={selectedAsset} onClose={onCloseAsset} key={selectedAsset.id} />}
   </div>;
 }
