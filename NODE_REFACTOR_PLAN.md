@@ -6,12 +6,11 @@ Status: Core implementation complete; historical compatibility adapters retained
 
 ## 구현 상태
 
-2026-12-16 아바타 워크플로우에 `audio.narrate@1`, `avatar.prepare@1`,
+2026-12-16 사진 아바타와 나레이션 작업에서 `audio.narrate@1`, `avatar.prepare@1`,
 `avatar.motion@1`, `avatar.render@1`, `video.avatar_overlay@1`을 등록했다.
-음성과 발음 시각, 인물 리그, 발화 모션, 무음 렌더, 배경 합성을 분리했다.
-리그와 모션은 각각 `data.avatar_rig.v1`, `data.avatar_performance.v1`으로
-전달한다. 음성 결합은 기존 `video.change_voice@1`을 사용한다. 렌더 실행 환경에는
-API 이미지에서 빌드하는 C++17 실행 파일 `ff-portrait`와 FFmpeg가 필요하다.
+발음 시각이 포함된 음성, 인물 기준점, 동작, 상반신 영상, 화면 합성을 별도 결과로 유지한다.
+마지막 오디오 결합은 기존 `video.change_voice@1`을 사용한다.
+[입력 제약, 비용 기록, 실행 환경과 초안 구성](docs/portrait-narration.md)을 기록했다.
 
 2026-10-04 레퍼런스 배치: `prompt.reference_motion@1`을 분석 결과 → 구간 동작
 Prompt의 단일 책임 계약으로 추가했다. 파일 길이·음성 쉼 기반 H3 분할/예산 플래너는
