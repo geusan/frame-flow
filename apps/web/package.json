@@ -15,6 +15,7 @@
     "test:shoulder-lab": "node scripts/test-shoulder-lab.mjs",
     "test:avatar-expressions": "node --experimental-strip-types scripts/test-avatar-expressions.mjs",
     "test:face-rig2d": "node --experimental-strip-types scripts/test-face-rig2d.mjs",
+    "test:canvas-inspector": "node --experimental-strip-types scripts/test-canvas-inspector.mjs",
     "test:workflow-contract": "node --experimental-strip-types scripts/test-workflow-contract.mjs",
     "test:workflow-runner": "node --experimental-strip-types scripts/test-workflow-runner.mjs",
     "test:artifact-source": "node --experimental-strip-types scripts/test-artifact-source.mjs",

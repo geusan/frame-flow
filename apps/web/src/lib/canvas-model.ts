@@ -88,6 +88,9 @@ export interface StudioNodeRuntimeData {
   lastRequestHash?: string;
   executionMode?: string;
   lastCostUsd?: number;
+  lastCostSummary?: import("./api").CostSummary;
+  durationMs?: number;
+  lastError?: string;
   runProgress?: number;
   promptEdited?: boolean;
 }
@@ -162,7 +165,7 @@ export function createNodeFromTemplate(templateId: string, position: XYPosition,
     position,
     data: {
       ...template.data,
-      status: template.data.requiredInputTypes?.length || (template.data.inputTypes?.length && template.data.inputsRequired !== false) ? "BLOCKED" : "READY",
+      status: (template.data.requiredInputTypes?.length ?? (template.data.inputTypes?.length && template.data.inputsRequired !== false)) ? "BLOCKED" : "READY",
       attemptCount: 0,
       logs: [],
     },
@@ -172,16 +175,35 @@ export function createNodeFromTemplate(templateId: string, position: XYPosition,
 function targetType(edge: Pick<Edge, "targetHandle">, target: StudioFlowNode): PortType | undefined {
   const types = target.data.inputTypes ?? [];
   if (edge.targetHandle) {
-    return types.find((type, index) => edge.targetHandle === inputHandleId(type, index));
+    return types.find((_, index) => inputPortMatches(target, edge.targetHandle, index));
   }
   return types.length === 1 ? types[0] : undefined;
 }
 
 export function inputPortMatches(node: StudioFlowNode, handle: string | null | undefined, index: number): boolean {
-  if (index < 0) return false;
+  if (index < 0 || !node.data.inputTypes?.[index]) return false;
   if (!handle) return node.data.inputTypes?.length === 1;
   const key = node.data.inputPorts?.[index]?.key;
-  return handle === inputHandleId(node.data.inputTypes![index], index) || Boolean(key && (handle === key || handle === `input-${key}`));
+  return handle === inputHandleId(node.data.inputTypes[index], index) || Boolean(key && (handle === key || handle === `input-${key}`));
+}
+
+export function inputSlots(node: StudioFlowNode) {
+  return (node.data.inputTypes ?? []).map((type, index) => {
+    const port = node.data.inputPorts?.[index];
+    const required = port?.required ?? node.data.requiredInputTypes?.includes(type) ?? node.data.inputsRequired !== false;
+    const label = port?.label || type;
+    const ambiguous = node.data.inputPorts?.some((other, i) => i !== index && other.label === label);
+    return { type, index, required, label: ambiguous && port ? `${label} · ${port.key}` : label,
+      multiple: port?.multiple ?? node.data.multiInputTypes?.includes(type) ?? false };
+  });
+}
+
+export function inputEdges(node: StudioFlowNode, edges: Edge[], index: number) {
+  return edges.filter((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, index));
+}
+
+export function stepBusy(status: NodeStatus) {
+  return ["RUNNING", "SUBMITTED", "QUEUED", "CLAIMED", "RETRY_WAIT"].includes(status);
 }
 
 export type ConnectionCompatibilityValidator = (connection: Pick<Edge, "source" | "target" | "sourceHandle" | "targetHandle">, nodes: StudioFlowNode[]) => boolean;
@@ -215,14 +237,14 @@ export function validateGraph(nodes: StudioFlowNode[], edges: Edge[], connection
       }));
       if (!hasCharacterSource) errors.push(`${node.data.label}: Prompt 또는 Image 입력이 필요합니다.`);
     }
-    const requiredInputs = node.data.requiredInputTypes ?? (node.data.inputsRequired === false ? [] : allInputs);
-    for (const type of requiredInputs) {
-      const index = allInputs.indexOf(type);
-      const connected = edges.some((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, index));
-      if (!connected) errors.push(`${node.data.label}: ${type} 입력이 필요합니다.`);
-      const inputEdge = edges.find((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, index));
-      const source = nodes.find((candidate) => candidate.id === inputEdge?.source);
-      if (type === "Prompt" && source?.data.key === "prompt.input" && !source.data.configText?.trim()) errors.push(`${node.data.label}: 연결된 Prompt가 비어 있습니다.`);
+    for (const { type, label, index, required, multiple } of inputSlots(node)) {
+      const inputs = inputEdges(node, edges, index);
+      if (required && !inputs.length) errors.push(`${node.data.label}: ${label} 입력이 필요합니다.`);
+      if (!multiple && inputs.length > 1) errors.push(`${node.data.label}: ${label} 입력은 하나만 연결하세요.`);
+      for (const edge of inputs) {
+        const source = nodes.find((candidate) => candidate.id === edge.source);
+        if (type === "Prompt" && source?.data.key === "prompt.input" && !source.data.configText?.trim()) errors.push(`${node.data.label}: ${label} 내용이 비어 있습니다.`);
+      }
     }
   }
   if (topologicalOrder(nodes, edges).length !== nodes.length) errors.push("그래프에 순환 연결이 있습니다.");
@@ -274,11 +296,11 @@ export function stepInputError(node: StudioFlowNode, nodes: StudioFlowNode[], ed
     });
     if (!hasUsableSource) return "연결된 Prompt 또는 Image Step을 먼저 준비하세요.";
   }
-  const requiredInputs = node.data.requiredInputTypes ?? (node.data.inputsRequired === false ? [] : allInputs);
-  for (const type of requiredInputs) {
-    const index = allInputs.indexOf(type);
-    const matchingEdges = edges.filter((candidate) => candidate.target === node.id && inputPortMatches(node, candidate.targetHandle, index));
-    if (!matchingEdges.length) return `${type} 입력을 먼저 연결하세요.`;
+  for (const { type, label, index, required, multiple } of inputSlots(node)) {
+    const matchingEdges = inputEdges(node, edges, index);
+    if (required && !matchingEdges.length) return `${label} 입력을 먼저 연결하세요.`;
+    if (!multiple && matchingEdges.length > 1) return `${label} 입력은 하나만 연결하세요.`;
+    if (!required) continue;
     for (const edge of matchingEdges) {
       const source = nodes.find((candidate) => candidate.id === edge.source);
       if (source?.data.key === "prompt.input" && !source.data.configText?.trim()) return "연결된 Prompt에 내용을 입력하세요.";
@@ -297,7 +319,7 @@ export function refreshReadyStatuses(nodes: StudioFlowNode[], edges: Edge[]): St
       return { ...node, data: { ...node.data, status: node.data.configText?.trim() ? "SUCCEEDED" : "READY" } };
     }
     if (node.data.status === "STALE") return node;
-    if (["RUNNING", "SUCCEEDED", "WAITING_INPUT", "FAILED"].includes(node.data.status)) return node;
+    if (stepBusy(node.data.status) || ["SUCCEEDED", "WAITING_INPUT", "FAILED", "CANCELED"].includes(node.data.status)) return node;
     const ready = !stepInputError(node, nodes, edges);
     return { ...node, data: { ...node.data, status: ready ? "READY" : "BLOCKED" } };
   });

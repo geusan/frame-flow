@@ -1,14 +1,16 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Edge } from "@xyflow/react";
-import { ChevronRight, Play } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { GenericNodeInspector } from "../generic-inspector";
+import { FieldShell } from "../inspector-field";
+import { videoUsage } from "../inspector-values";
 import { NativeSelect } from "@/components/ui/native-select";
 import { CaptionLayoutEditor } from "@/features/workflows/components/caption-layout-editor";
 import type { RichCaptionDocument } from "@/features/workflows/rich-caption";
 import { HolisticMotionPreview } from "@/features/workflows/components/holistic-motion-preview";
 import { inputPortMatches, type CanvasOutput, type StudioFlowNode } from "@/lib/canvas-model";
-import { API_BASE, type ModelRecord, type NodeDefinitionRecord, type ProjectSkillRecord } from "@/lib/api";
+import { API_BASE, type ArtifactListItem, type ModelRecord, type NodeDefinitionRecord, type ProjectSkillRecord } from "@/lib/api";
 import { maximizePlaybackVolume } from "@/lib/media";
 import { modelOptionsForDefinition, providerForModelAlias, providerOptionsForDefinition } from "@/features/nodes/model-options";
 import { FrameLayoutEditor, ImageMotionEditor, SubtitleRegionEditor } from "@/features/nodes/custom-editors/sro-video-editors";
@@ -19,10 +21,9 @@ export interface NodeCustomEditorProps {
   nodes: StudioFlowNode[];
   edges: Edge[];
   models: ModelRecord[];
+  assets: ArtifactListItem[];
   projectSkills: ProjectSkillRecord[];
-  activeCanvasRunId: string | null;
   onChange: (patch: Partial<StudioFlowNode["data"]>) => void;
-  onApproveCaptionLayout: () => void;
   onOpenCandidate: () => void;
 }
 
@@ -51,14 +52,13 @@ function promptOutputText(node: StudioFlowNode | undefined): string {
 export function ConnectedPromptPreview({ node, definition, nodes, edges }: Pick<NodeCustomEditorProps, "node" | "definition" | "nodes" | "edges">) {
   const promptPort = definition.ports.inputs.find((port) => port.type === "prompt.text.v1");
   if (!promptPort) return null;
-  const promptIndex = node.data.inputTypes?.indexOf("Prompt") ?? -1;
+  const promptIndex = definition.ports.inputs.indexOf(promptPort);
   const promptEdge = promptIndex < 0 ? undefined : edges.find((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, promptIndex));
   const prompt = promptOutputText(nodes.find((candidate) => candidate.id === promptEdge?.source));
-  const acceptsImageWithoutPrompt = !promptPort.required && definition.ports.inputs.some((port) => port.type === "media.image.v1");
-  return <div className={`connected-prompt-preview ${prompt || acceptsImageWithoutPrompt ? "connected" : "missing"}`}>
-    <span>Connected prompt</span>
-    <p>{prompt || (acceptsImageWithoutPrompt ? "Image-only mode · 연결된 기준 이미지를 canonical identity로 사용합니다." : "Prompt 노드를 연결하고 내용을 입력하세요.")}</p>
-  </div>;
+  if (!prompt) return null;
+  return <details className="inspector-group"><summary>연결한 프롬프트</summary>
+    <p className="separator-sample">{prompt}</p>
+  </details>;
 }
 
 export function ProviderModelFields({ node, definition, models, onChange }: Pick<NodeCustomEditorProps, "node" | "definition" | "models" | "onChange">) {
@@ -78,70 +78,79 @@ export function ProviderModelFields({ node, definition, models, onChange }: Pick
     onChange({ provider: nextProvider, model: nextModel, ...configPatch });
   };
 
-  return <div className="generator-setting-grid provider-model-selectors">
-    <label><span>Provider</span><NativeSelect value={provider} onChange={(event) => { const nextProvider = event.target.value; updateModel(nextProvider, compatibleModels.find((option) => option.provider === nextProvider)?.value); }}>{providers.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</NativeSelect></label>
-    <label><span>Model</span><NativeSelect value={model} onChange={(event) => updateModel(provider, event.target.value)}>{providerModels.map((option) => <option value={option.value} key={option.value}>{option.label}{option.configurationKnown && !option.configured ? " · setup needed" : ""}</option>)}</NativeSelect></label>
+  return <div className="provider-model-selectors">
+    {providers.length > 1 && <label><span>공급사</span><NativeSelect value={provider} onChange={(event) => { const nextProvider = event.target.value; updateModel(nextProvider, compatibleModels.find((option) => option.provider === nextProvider)?.value); }}>{providers.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</NativeSelect></label>}
+    <FieldShell name="model_alias" label="모델" field={definition.config_schema.properties.model_alias ?? { type: "string" }}>
+    <NativeSelect aria-label="모델" value={model} onChange={(event) => updateModel(provider, event.target.value)}>{providerModels.map((option) => <option value={option.value} key={option.value}>{option.label}{option.configurationKnown && !option.configured ? " · 연결 필요" : ""}</option>)}</NativeSelect></FieldShell>
   </div>;
+}
+
+export function SchemaSettings({ editor, ...options }: { editor: NodeCustomEditorProps } & Partial<Parameters<typeof GenericNodeInspector>[0]>) {
+  const { node, definition, onChange } = editor;
+  return <GenericNodeInspector definition={definition} value={node.data.config ?? {}} model={node.data.model}
+    onChange={(config) => onChange({ config })} {...options} />;
 }
 
 function ProviderGenerationEditor(props: NodeCustomEditorProps) {
   const { node, definition, projectSkills } = props;
-  const properties = definition.config_schema.properties;
-  const selectedSkill = node.data.skillId ? projectSkills.find((skill) => skill.id === node.data.skillId) : undefined;
-  const resolutionField = properties.resolution;
-  const aspectRatioField = properties.aspect_ratio;
-  const durationField = properties.duration_seconds;
-  const shotCountField = properties.shot_count;
-
-  return <div className="generator-settings">
-    <ConnectedPromptPreview {...props} />
-    {properties.skill_id && <label className="field-label"><span>Project skill</span><NativeSelect value={configValue(node, "skill_id", node.data.skillId, "")} onChange={(event) => updateConfig(props, "skill_id", event.target.value, { skillId: event.target.value })}>
-      {!projectSkills.length && <option value={node.data.skillId ?? "nottalggak-prompt-machine"}>{node.data.skillId ?? "nottalggak-prompt-machine"}</option>}
-      {projectSkills.map((skill) => <option value={skill.id} key={skill.id}>{skill.display_name}</option>)}
-    </NativeSelect><small>{selectedSkill?.description ?? "API에서 프로젝트 Skill 레지스트리를 불러옵니다."}</small></label>}
-    {properties.character_name && shotCountField && <div className="generator-setting-grid">
-      <label><span>Character name</span><input value={configValue(node, "character_name", node.data.characterName, "New character")} onChange={(event) => updateConfig(props, "character_name", event.target.value, { characterName: event.target.value })} /></label>
-      <label><span>Generated views</span><NativeSelect value={String(configValue(node, "shot_count", node.data.shotCount, 6))} onChange={(event) => updateConfig(props, "shot_count", Number(event.target.value), { shotCount: Number(event.target.value) })}>{(shotCountField.enum ?? [4, 6, 8]).map((value) => <option value={String(value)} key={String(value)}>{value} views</option>)}</NativeSelect></label>
-    </div>}
-    {properties.lora_url && <div className="lora-generator-settings">
-      <label className="field-label"><span>LoRA weights <em>optional with Character input</em></span><input value={configValue(node, "lora_url", node.data.loraUrl, "")} placeholder="https://…/character_lora.safetensors or HF repo ID" onChange={(event) => updateConfig(props, "lora_url", event.target.value, { loraUrl: event.target.value })} /><small>학습 완료 Character를 연결하면 저장된 weights와 trigger word를 자동 사용합니다.</small></label>
-      <div className="generator-setting-grid">
-        <label><span>Trigger word</span><input value={configValue(node, "trigger_word", node.data.triggerWord, "")} placeholder="mori_catgirl_v1" onChange={(event) => updateConfig(props, "trigger_word", event.target.value, { triggerWord: event.target.value })} /></label>
-        <label><span>LoRA scale</span><input type="number" min="0" max="2" step="0.05" value={configValue(node, "lora_scale", node.data.loraScale, 0.9)} onChange={(event) => updateConfig(props, "lora_scale", Number(event.target.value), { loraScale: Number(event.target.value) })} /></label>
-      </div>
-    </div>}
+  const skill = String(node.data.config?.skill_id ?? node.data.skillId ?? "");
+  const selected = projectSkills.find((item) => item.id === skill);
+  return <>
     <ProviderModelFields {...props} />
-    {resolutionField && aspectRatioField && <div className="generator-setting-grid">
-      <label><span>Resolution</span><NativeSelect value={configValue(node, "resolution", node.data.resolution, String(resolutionField.default ?? "1080p"))} onChange={(event) => updateConfig(props, "resolution", event.target.value, { resolution: event.target.value })}>{(resolutionField.enum ?? [String(resolutionField.default ?? "1080p")]).map((value) => <option value={String(value)} key={String(value)}>{String(value)}</option>)}</NativeSelect></label>
-      <label><span>Aspect ratio</span><NativeSelect value={configValue(node, "aspect_ratio", node.data.aspectRatio, String(aspectRatioField.default ?? "9:16"))} onChange={(event) => updateConfig(props, "aspect_ratio", event.target.value, { aspectRatio: event.target.value })}>{(aspectRatioField.enum ?? [String(aspectRatioField.default ?? "9:16")]).map((value) => <option value={String(value)} key={String(value)}>{String(value)}</option>)}</NativeSelect></label>
-    </div>}
-    {durationField && <label className="field-label"><span>Shot duration</span><NativeSelect value={String(configValue(node, "duration_seconds", node.data.durationSeconds, Number(durationField.default ?? 6)))} onChange={(event) => updateConfig(props, "duration_seconds", Number(event.target.value), { durationSeconds: Number(event.target.value) })}>{(durationField.enum ?? [4, 6, 8]).map((value) => <option value={String(value)} key={String(value)}>{value} seconds</option>)}</NativeSelect><small>Manifest가 허용한 영상 길이만 선택할 수 있습니다.</small></label>}
-    {properties.output_count && <div className="batch-setting single-output-setting"><span><small>Output count</small><strong>Canvas Step은 단일 결과를 출력합니다.</strong></span><b>1</b></div>}
-  </div>;
+    <ConnectedPromptPreview {...props} />
+    <SchemaSettings editor={props} hiddenFields={["model_alias"]} controls={{
+      skill_id: <>
+        <NativeSelect aria-label="Project skill" value={skill} onChange={(event) => updateConfig(props, "skill_id", event.target.value, { skillId: event.target.value })}>
+          {!selected && <option value={skill}>{skill || definition.config_schema.properties.skill_id?.title}</option>}
+          {projectSkills.map((item) => <option value={item.id} key={item.id}>{item.display_name}</option>)}
+        </NativeSelect><small>{selected?.description}</small>
+      </>,
+    }} />
+  </>;
 }
 
 function VideoEditor(props: NodeCustomEditorProps) {
-  const { node, nodes, edges, definition } = props;
-  const videoInputCount = edges.filter((edge) => edge.target === node.id && nodes.find((candidate) => candidate.id === edge.source)?.data.outputType === "Video").length;
-  const aspectRatioField = definition.config_schema.properties.aspect_ratio;
-  return <div className="video-editor-settings">
-    <div className={`editor-input-count ${videoInputCount ? "connected" : "missing"}`}><span>Connected videos</span><strong>{videoInputCount}</strong><small>{videoInputCount ? "여러 입력은 연결 순서대로 편집됩니다." : "Video 출력들을 왼쪽 입력 포트에 연결하세요."}</small></div>
-    <label className="field-label"><span>Transition</span><NativeSelect value={configValue(node, "transition", node.data.transition, "hard_cut")} onChange={(event) => updateConfig(props, "transition", event.target.value, { transition: event.target.value })}><option value="hard_cut">Hard cut</option><option value="crossfade">Crossfade</option><option value="dip_to_black">Dip to black</option></NativeSelect></label>
-    <div className="generator-setting-grid">
-      <label><span>Output ratio</span><NativeSelect value={configValue(node, "aspect_ratio", node.data.aspectRatio, "9:16")} onChange={(event) => updateConfig(props, "aspect_ratio", event.target.value, { aspectRatio: event.target.value })}>{(aspectRatioField?.enum ?? ["9:16", "16:9", "1:1"]).map((value) => <option value={String(value)} key={String(value)}>{value}</option>)}</NativeSelect></label>
-      <label><span>Target length</span><NativeSelect value={String(configValue(node, "target_duration_seconds", node.data.targetDurationSeconds, 30))} onChange={(event) => updateConfig(props, "target_duration_seconds", Number(event.target.value), { targetDurationSeconds: Number(event.target.value) })}><option value="15">15s</option><option value="30">30s</option><option value="45">45s</option><option value="60">60s</option></NativeSelect></label>
-    </div>
-  </div>;
+  const { node, nodes, edges, assets } = props;
+  const [media, setMedia] = useState<Record<string, { seconds: number; width: number; height: number }>>({});
+  const clips = edges.filter((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, 0)).map((edge) => {
+    const source = nodes.find((item) => item.id === edge.source);
+    const artifact = assets.find((item) => item.id === source?.data.outputArtifactIds?.[0]);
+    const url = source?.data.status === "SUCCEEDED" ? source.data.output?.url ?? artifact?.url : undefined;
+    return { url, title: artifact?.filename ?? source?.data.preview ?? source?.data.label ?? edge.source, seconds: url ? media[url]?.seconds ?? (artifact?.duration_ms || 0) / 1000 : undefined };
+  });
+  const limit = Number(node.data.config?.target_duration_seconds);
+  const used = videoUsage(clips.map((clip) => clip.seconds), limit);
+  const first = clips[0]?.url ? media[clips[0].url] : undefined;
+  const ratio = node.data.config?.aspect_ratio;
+  const resolution = node.data.config?.resolution;
+  const edge = resolution === "2K" ? 1440 : resolution === "4K" ? 2160 : parseInt(String(resolution));
+  const even = (n: number) => Math.floor(Math.round(n) / 2) * 2;
+  const long = edge ? even(edge * 16 / 9) : first ? Math.max(first.width, first.height) : 0;
+  const short = edge || even(long * 9 / 16);
+  const size = ratio === "source" && !edge && first ? [first.width, first.height] : ratio === "1:1" ? [edge || long, edge || long] : ratio === "16:9" ? [long, short] : [short, long];
+  return <>
+    {clips.map(({ url }, index) => url && !media[url] && <video hidden muted key={`${url}-${index}`} src={url} preload="metadata" onLoadedMetadata={(event) => {
+      const { duration: seconds, videoWidth: width, videoHeight: height } = event.currentTarget;
+      setMedia((previous) => ({ ...previous, [url]: { seconds, width, height } }));
+    }} />)}
+    {clips.length > 0 && <p className="inspector-hint">{used === undefined ? "연결 순서대로 최대 길이까지 사용합니다." :
+      `${used}개 사용 예정`}{used !== undefined && used < clips.length && ` · 제외 ${clips.slice(used).map((item, index) => `${used + index + 1}번 ${item.title}`).join(", ")}`}</p>}
+    <SchemaSettings editor={props} primary={["target_duration_seconds", "transition", "aspect_ratio", "resolution"]}
+      labels={{ target_duration_seconds: "최대 길이", transition: "전환 효과" }}
+      presets={{ target_duration_seconds: [15, 30, 45, 60] }}
+      reasons={{ transition: used === 1 ? "클립 하나만 사용해 전환이 적용되지 않습니다." : undefined }} />
+    <small className="inspector-hint">{long > 0 && `${size.join(" × ")} px · `}{ratio === "source" && !!edge && "원본 비율을 유지하려면 해상도도 source로 설정하세요. "}원본 길이와 전환 구간에 따라 결과가 더 짧을 수 있습니다.</small>
+  </>;
 }
 
 function CaptionLayoutCustomEditor(props: NodeCustomEditorProps) {
-  const { node, nodes, edges, activeCanvasRunId } = props;
+  const { node, nodes, edges } = props;
   const connected = nodes.filter((candidate) => edges.some((edge) => edge.source === candidate.id && edge.target === node.id));
   const video = connected.find((candidate) => candidate.data.outputType === "Video");
   const subtitle = connected.find((candidate) => candidate.data.outputType === "Subtitle");
-  return <div className="caption-layout-settings">
-    <div className={`editor-input-count ${video?.data.output?.url ? "connected" : "missing"}`}><span>Caption canvas</span><strong>{video?.data.output?.url ? "✓" : "—"}</strong><small>{video?.data.output?.url ? "영상 위 자막을 드래그해 위치를 조정하세요." : "Video와 Subtitle 출력을 연결하면 편집할 수 있습니다."}</small></div>
-    <CaptionLayoutEditor
+  return <div className="caption-layout-settings" data-setting={props.definition.config_schema.properties.caption_document ? "caption_document" : undefined}>
+    {video?.data.output?.url && <small>영상 위 자막을 드래그해 위치를 조정하세요.</small>}
+    <CaptionLayoutEditor key={subtitle?.data.output?.text ?? "empty"}
       videoUrl={video?.data.output?.kind === "video" ? video.data.output.url : undefined}
       videoMimeType={video?.data.output?.mimeType}
       subtitleText={subtitle?.data.output?.text}
@@ -153,31 +162,27 @@ function CaptionLayoutCustomEditor(props: NodeCustomEditorProps) {
         align: configValue(node, "caption_align", node.data.captionAlign, "center"),
         fontSize: configValue(node, "caption_font_size", node.data.captionFontSize, 54),
       }}
-      onChange={(layout) => props.onChange({
+      onChange={(layout, document) => props.onChange({
         captionX: layout.x,
         captionY: layout.y,
         captionAlign: layout.align,
         captionFontSize: layout.fontSize,
-        config: { ...(node.data.config ?? {}), caption_x: layout.x, caption_y: layout.y, caption_align: layout.align, caption_font_size: layout.fontSize },
+        config: { ...(node.data.config ?? {}), caption_x: layout.x, caption_y: layout.y, caption_align: layout.align, caption_font_size: layout.fontSize, ...(document ? { caption_document: document } : {}) },
       })}
       onCaptionDocumentChange={(captionDocument) => props.onChange({
         config: { ...(node.data.config ?? {}), caption_document: captionDocument },
       })}
     />
-    {node.data.status === "WAITING_INPUT" && activeCanvasRunId && <Button className="caption-workflow-continue" type="button" onClick={props.onApproveCaptionLayout}><Play size={14} fill="currentColor" /> 위치 확정하고 워크플로우 계속</Button>}
   </div>;
 }
 
 function SubtitleDesignCustomEditor(props: NodeCustomEditorProps) {
-  const { node, nodes, edges, activeCanvasRunId } = props;
+  const { node, nodes, edges } = props;
   const subtitle = nodes.find((candidate) => edges.some((edge) => edge.source === candidate.id && edge.target === node.id) && candidate.data.outputType === "Subtitle");
   const captionDocument = configValue<RichCaptionDocument | undefined>(node, "caption_document", undefined, undefined);
-  return <div className="caption-layout-settings subtitle-design-settings">
-    <div className={`editor-input-count ${subtitle?.data.output?.text ? "connected" : "missing"}`}>
-      <span>Single responsibility</span><strong>Rich text</strong>
-      <small>{subtitle?.data.output?.text ? "타임코드는 유지하고 자막 내용과 글자별 Style만 편집합니다." : "Timed Subtitle 출력을 연결하면 TipTap 문서를 만들 수 있습니다."}</small>
-    </div>
-    <CaptionLayoutEditor
+  return <div className="caption-layout-settings subtitle-design-settings" data-setting="caption_document">
+    <small>시간을 유지하면서 자막 내용과 글자 스타일을 편집합니다.</small>
+    <CaptionLayoutEditor key={subtitle?.data.output?.text ?? "empty"}
       subtitleText={subtitle?.data.output?.text}
       richText
       layoutControls={false}
@@ -188,24 +193,11 @@ function SubtitleDesignCustomEditor(props: NodeCustomEditorProps) {
         config: { ...(node.data.config ?? {}), caption_document: document },
       })}
     />
-    {node.data.status === "WAITING_INPUT" && activeCanvasRunId && <Button className="caption-workflow-continue" type="button" onClick={props.onApproveCaptionLayout}><Play size={14} fill="currentColor" /> 자막 문서 확정하고 계속</Button>}
   </div>;
 }
 
-const languageOptions = [
-  ["auto", "Auto detect"], ["ko-KR", "Korean"], ["en-US", "English"], ["ja-JP", "Japanese"], ["zh-CN", "Chinese"], ["es-ES", "Spanish"],
-] as const;
-
 function VideoTranslateEditor(props: NodeCustomEditorProps) {
-  const { node } = props;
-  return <div className="video-editor-settings">
-    <div className="editor-input-count connected"><span>Live pipeline</span><strong>3</strong><small>Chirp 3 STT → Gemini translation → Gemini TTS</small></div>
-    <div className="generator-setting-grid">
-      <label><span>Source language</span><NativeSelect value={configValue(node, "source_language", node.data.sourceLanguage, "auto")} onChange={(event) => updateConfig(props, "source_language", event.target.value, { sourceLanguage: event.target.value })}>{languageOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</NativeSelect></label>
-      <label><span>Target language</span><NativeSelect value={configValue(node, "target_language", node.data.targetLanguage, "ko-KR")} onChange={(event) => updateConfig(props, "target_language", event.target.value, { targetLanguage: event.target.value })}>{languageOptions.filter(([value]) => value !== "auto").map(([value, label]) => <option value={value} key={value}>{label}</option>)}</NativeSelect></label>
-    </div>
-    <label className="field-label"><span>Gemini voice</span><NativeSelect value={configValue(node, "voice_name", node.data.voiceName, "Kore")} onChange={(event) => updateConfig(props, "voice_name", event.target.value, { voiceName: event.target.value })}><option value="Kore">Kore</option><option value="Aoede">Aoede</option><option value="Charon">Charon</option><option value="Puck">Puck</option></NativeSelect><small>Google Cloud ADC와 Speech-to-Text·Vertex AI 권한이 필요합니다.</small></label>
-  </div>;
+  return <SchemaSettings editor={props} />;
 }
 
 interface ReferenceAnalysisManifest {
@@ -245,7 +237,7 @@ function ReferenceAnalysisResult({ analysis }: { analysis: ReferenceAnalysisMani
   const stems = [["audio_mix", "Original mix"], ["vocals", "Vocals"], ["accompaniment", "Accompaniment"]] as const;
   return <div className="reference-analysis-inspector">
     <div className="reference-analysis-result-head"><span><small>Analysis result</small><strong>{analysis.quality.completeness === "complete" ? "Complete" : "Partial"}</strong></span><b>{analysisTime(analysis.source.duration_ms)}</b></div>
-    <div className="reference-analysis-counts"><span><b>{analysis.speech.segments.length}</b><small>Speech</small></span><span><b>{analysis.visual.shots.length}</b><small>Shots</small></span><span><b>{analysis.visual.actions.length}</b><small>Actions</small></span><span><b>{analysis.visual.text_tracks.length}</b><small>Text</small></span><span><b>{analysis.audio.music_intervals.length}</b><small>Music</small></span><span><b>{analysis.audio.sound_effects.length}</b><small>SFX</small></span></div>
+    <div className="reference-analysis-counts"><span><b>{analysis.speech.segments.length.toLocaleString("ko-KR")}</b><small>Speech</small></span><span><b>{analysis.visual.shots.length.toLocaleString("ko-KR")}</b><small>Shots</small></span><span><b>{analysis.visual.actions.length.toLocaleString("ko-KR")}</b><small>Actions</small></span><span><b>{analysis.visual.text_tracks.length.toLocaleString("ko-KR")}</b><small>Text</small></span><span><b>{analysis.audio.music_intervals.length.toLocaleString("ko-KR")}</b><small>Music</small></span><span><b>{analysis.audio.sound_effects.length.toLocaleString("ko-KR")}</b><small>SFX</small></span></div>
     <div className="reference-analysis-timeline">{lanes.map((lane) => <div className="reference-analysis-lane" key={lane.label}><strong>{lane.label}</strong><span>{lane.events.length ? lane.events.slice(0, 4).map((event, index) => <i key={`${event.start_ms}-${index}`} title={event.label}>{analysisTime(event.start_ms)} {event.label}</i>) : <em>None</em>}</span></div>)}</div>
     {stems.some(([key]) => analysis.artifacts[key]) && <div className="reference-analysis-stems"><strong>Audio stems</strong>{stems.map(([key, label]) => analysis.artifacts[key] && <label key={key}><span>{label}</span><audio controls preload="none" src={`${API_BASE}/artifacts/${analysis.artifacts[key]}/content`} onPlay={(event) => maximizePlaybackVolume(event.currentTarget)} /></label>)}</div>}
     {!!analysis.quality.warnings.length && <div className="reference-analysis-warnings">{analysis.quality.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
@@ -256,12 +248,7 @@ function ReferenceAnalysisEditor(props: NodeCustomEditorProps) {
   const { node } = props;
   const analysis = referenceAnalysisFromOutput(node.data.output);
   return <div className="reference-analysis-settings">
-    <div className="editor-input-count connected"><span>Composite analysis</span><strong>6</strong><small>STT · music · shots · actions · on-screen text · SFX</small></div>
-    <div className="generator-setting-grid">
-      <label><span>Speech language</span><NativeSelect value={configValue(node, "source_language", node.data.sourceLanguage, "auto")} onChange={(event) => updateConfig(props, "source_language", event.target.value, { sourceLanguage: event.target.value })}>{languageOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</NativeSelect></label>
-      <label><span>Scene sensitivity</span><NativeSelect value={String(configValue(node, "scene_threshold", node.data.sceneThreshold, 0.28))} onChange={(event) => updateConfig(props, "scene_threshold", Number(event.target.value), { sceneThreshold: Number(event.target.value) })}><option value="0.18">High</option><option value="0.28">Balanced</option><option value="0.4">Low</option></NativeSelect></label>
-    </div>
-    <label className="reference-analysis-toggle"><input type="checkbox" checked={configValue(node, "separate_music", node.data.separateMusic, true)} onChange={(event) => updateConfig(props, "separate_music", event.target.checked, { separateMusic: event.target.checked })} /><span><strong>Create music stems</strong><small>Demucs가 있으면 vocals와 accompaniment WAV를 생성합니다.</small></span></label>
+    <SchemaSettings editor={props} />
     {analysis && <ReferenceAnalysisResult analysis={analysis} />}
   </div>;
 }
@@ -272,11 +259,7 @@ function MotionExtractorEditor(props: NodeCustomEditorProps) {
   const sampleFps = configValue(node, "motion_sample_fps", node.data.motionSampleFps, 12);
   const minConfidence = configValue(node, "motion_min_confidence", node.data.motionMinConfidence, 0.5);
   return <div className="motion-extractor-settings">
-    <div className="generator-setting-grid">
-      <label><span>Sample rate</span><NativeSelect value={String(sampleFps)} onChange={(event) => updateConfig(props, "motion_sample_fps", Number(event.target.value), { motionSampleFps: Number(event.target.value) })}><option value="6">6 fps</option><option value="12">12 fps</option><option value="24">24 fps</option></NativeSelect></label>
-      <label><span>Confidence</span><NativeSelect value={String(minConfidence)} onChange={(event) => updateConfig(props, "motion_min_confidence", Number(event.target.value), { motionMinConfidence: Number(event.target.value) })}><option value="0.35">Sensitive</option><option value="0.5">Balanced</option><option value="0.65">Strict</option></NativeSelect></label>
-    </div>
-    <label className="reference-analysis-toggle"><input type="checkbox" checked={configValue(node, "motion_face_blendshapes", node.data.motionFaceBlendshapes, true)} onChange={(event) => updateConfig(props, "motion_face_blendshapes", event.target.checked, { motionFaceBlendshapes: event.target.checked })} /><span><strong>Face blendshapes</strong><small>눈 깜빡임·입·표정 계수를 MotionTrack에 포함합니다.</small></span></label>
+    <SchemaSettings editor={props} />
     <HolisticMotionPreview videoUrl={video?.data.output?.url} sampleFps={Math.min(12, sampleFps)} minConfidence={minConfidence} />
   </div>;
 }
@@ -286,17 +269,17 @@ function CandidateEditor({ onOpenCandidate }: NodeCustomEditorProps) {
 }
 
 const customEditorRegistry: Record<string, (props: NodeCustomEditorProps) => ReactNode> = {
-  "caption-document": (props) => <CaptionLayoutCustomEditor {...props} />,
+  "caption-document": (props) => <><CaptionLayoutCustomEditor {...props} /><SchemaSettings editor={props} precision hiddenFields={["caption_document"]} /></>,
   "provider-generation": (props) => <ProviderGenerationEditor {...props} />,
   "video-edit": (props) => <VideoEditor {...props} />,
-  "caption-layout": (props) => <CaptionLayoutCustomEditor {...props} />,
+  "caption-layout": (props) => <><CaptionLayoutCustomEditor {...props} /><SchemaSettings editor={props} precision hiddenFields={["caption_document"]} /></>,
   "video-translate": (props) => <VideoTranslateEditor {...props} />,
   "reference-analysis": (props) => <ReferenceAnalysisEditor {...props} />,
   "motion-extractor": (props) => <MotionExtractorEditor {...props} />,
   "candidate-selection": (props) => <CandidateEditor {...props} />,
-  "frame-layout": (props) => <FrameLayoutEditor {...props} />,
-  "image-motion": (props) => <ImageMotionEditor {...props} />,
-  "subtitle-layout": (props) => <SubtitleRegionEditor {...props} />,
+  "frame-layout": (props) => <><FrameLayoutEditor {...props} /><SchemaSettings editor={props} precision hiddenFields={["caption_document"]} /></>,
+  "image-motion": (props) => <><ImageMotionEditor {...props} /><SchemaSettings editor={props} precision hiddenFields={["caption_document"]} /></>,
+  "subtitle-layout": (props) => <><SubtitleRegionEditor {...props} /><SchemaSettings editor={props} precision hiddenFields={["caption_document"]} /></>,
   "subtitle-design": (props) => <SubtitleDesignCustomEditor {...props} />,
 };
 

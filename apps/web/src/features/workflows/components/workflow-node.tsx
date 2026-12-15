@@ -97,6 +97,7 @@ export interface CanvasSpaceHoldRequest {
 
 export interface NodeActions {
   openNodeDetails: (nodeId: string) => void;
+  canRun?: (nodeId: string) => boolean;
   runStep: (nodeId: string) => void;
   updateConfig: (nodeId: string, value: string) => void;
   updateStickyColor: (nodeId: string, color: StickyColor) => void;
@@ -401,7 +402,7 @@ function WorkflowNode(props: NodeProps<StudioFlowNode>) {
         {data.outputType === "Character" ? <span><GitFork size={10} /> {data.shotCount ?? 6} views</span> : data.fanout && <span><GitFork size={10} /> {data.fanout}</span>}
         {!!data.attemptCount && <span><RefreshCw size={10} /> {data.attemptCount}</span>}
         {data.cost && <span className="node-cost">{data.cost}</span>}
-        {data.executable !== false && <button className="node-run-inline nodrag" type="button" onClick={() => actions.runStep(id)} disabled={running || data.status === "BLOCKED"}>{running ? <><RefreshCw className="spin" size={13} /> Running</> : <><Play size={12} fill="currentColor" /> Run</>}</button>}
+        {data.executable !== false && <button className="node-run-inline nodrag" type="button" onClick={() => actions.runStep(id)} disabled={running || (actions.canRun ? !actions.canRun(id) : data.status === "BLOCKED")}>{running ? <><RefreshCw className="spin" size={13} /> Running</> : <><Play size={12} fill="currentColor" /> Run</>}</button>}
       </div>
       {data.outputPorts?.map((port, index) => <Handle key={port.key} type="source" position={Position.Right} id={port.key} isConnectable={index > 0} className={`typed-handle type-${port.legacyType.toLowerCase()}`} style={{ top: `${((index + 1) / (data.outputPorts!.length + 1)) * 100}%`, ...(!index ? { opacity: 0, pointerEvents: "none" as const } : {}) }}><span>{port.label}</span></Handle>)}
       {data.outputType && (

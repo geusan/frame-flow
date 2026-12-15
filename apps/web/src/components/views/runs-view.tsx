@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDuration } from "@/features/nodes/inspector-values";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { CalendarDays, ChevronDown, CircleDollarSign, Clock3, Play, RefreshCw } from "lucide-react";
 import { frameflowApi, type WorkflowRunRecord } from "@/lib/api";
@@ -15,11 +16,6 @@ import { CostValue } from "@/components/shared/cost-value";
 import { formatCostAmount } from "@/lib/cost";
 import { RunCostDetails } from "./run-cost-details";
 
-function formatDuration(durationMs?: number): string {
-  if (!durationMs) return "Not recorded";
-  if (durationMs < 1000) return `${durationMs}ms`;
-  return `${Math.round(durationMs / 100) / 10}s`;
-}
 
 export function RunsView() {
   const [runs, setRuns] = useState<WorkflowRunRecord[]>([]);

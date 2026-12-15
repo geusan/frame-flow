@@ -47,6 +47,9 @@ def test_canvas_document_canonicalizes_contract_runtime_and_canvas_elements(clie
                 "aspectRatio": "9:16",
                 "status": "STALE",
                 "outputArtifactIds": ["old-runtime-artifact"],
+                "durationMs": 0,
+                "lastCostSummary": {"status": "pending"},
+                "lastError": "Previous attempt failed",
             },
         },
         {
@@ -106,6 +109,10 @@ def test_canvas_document_canonicalizes_contract_runtime_and_canvas_elements(clie
     unknown = next(node for node in stored["graph"]["nodes"] if node["id"] == "unknown")
     assert prompt["config"] == {"text": "Persist this graph"}
     assert prompt["definition_digest"].startswith("sha256:")
+    assert stored["runtime"]["nodes"]["image"]["durationMs"] == 0
+    assert stored["runtime"]["nodes"]["image"]["lastCostSummary"] == {"status": "pending"}
+    assert stored["runtime"]["nodes"]["image"]["lastError"] == "Previous attempt failed"
+    assert "durationMs" not in image["editor"]["legacy_data"]
     assert image["config"]["resolution"] == "2K"
     assert image["config"]["output_count"] == 1
     assert image["execution"] == {"model_alias": "google.image.fast", "provider": "google"}

@@ -60,6 +60,9 @@ RUNTIME_DATA_FIELDS = frozenset({
     "lastRequestHash",
     "executionMode",
     "lastCostUsd",
+    "lastCostSummary",
+    "durationMs",
+    "lastError",
     "runProgress",
     "promptEdited",
 })

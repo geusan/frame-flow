@@ -1,6 +1,9 @@
 "use client";
 
-import { CostValue } from "@/components/shared/cost-value";
+import { InspectorContext } from "@/features/nodes/inspector-field";
+import { InputConnections, NodeHistory, NodeResult } from "@/features/nodes/inspector-sections";
+import { acceptsInput, configError } from "@/features/nodes/inspector-values";
+import { captionDocumentErrors, richCaptionDocumentFromSrt, richCaptionDocumentIsEmpty, type RichCaptionDocument } from "@/features/workflows/rich-caption";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -26,7 +29,6 @@ import {
 } from "@xyflow/react";
 import {
   ArrowLeft,
-  BadgeCheck,
   Braces,
   ChevronDown,
   ChevronRight,
@@ -40,7 +42,6 @@ import {
   GripVertical,
   Hand,
   Layers3,
-  ListRestart,
   LockKeyhole,
   MousePointer2,
   PanelRightClose,
@@ -53,7 +54,6 @@ import {
   Sparkles,
   Trash2,
   Undo2,
-  Unlink2,
   Workflow,
   X,
 } from "lucide-react";
@@ -64,7 +64,7 @@ import {
   createNodeFromTemplate,
   canvasElementTemplates,
   graphCost,
-  inputHandleId,
+  stepBusy,
   inputPortMatches,
   refreshReadyStatuses,
   stepInputError,
@@ -94,8 +94,8 @@ import { outputReachability } from "@/features/workflows/draft-contract";
 import { WorkflowInputsPanel } from "@/features/workflows/components/workflow-inputs-panel";
 import { latestNodeTemplates, nodeTemplateFromDefinition, nodeHumanGateMode } from "@/features/nodes/contracts";
 import { migrateStoredGraph } from "@/features/nodes/legacy-canvas-loader";
-import { canRestoreExperiment } from "@/features/nodes/experiment-restore";
-import { LEGACY_CONFIG_DATA_FIELDS, deserializeCanvasDocument, serializeCanvasDocument } from "@/features/nodes/canvas-document-adapter";
+import { canApplyExperiment, canRestoreExperiment } from "@/features/nodes/experiment-restore";
+import { materializedConfig, deserializeCanvasDocument, serializeCanvasDocument } from "@/features/nodes/canvas-document-adapter";
 import { NodeInspectorEditor } from "@/features/nodes/node-inspector-editor";
 import { nodeConnectionCompatible, targetPortContract } from "@/features/nodes/port-contracts";
 import { CanvasNodeStatus, NodeActionsContext, icons, httpUrl, nodeTypes, storedAssetOutput, type CanvasSpaceHoldRequest, type NodeActions } from "@/features/workflows/components/workflow-node";
@@ -107,15 +107,6 @@ const SMOOTH_STEP_ROUTING_GAP = 40;
 const SPACE_PAN_HOLD_DELAY_MS = 600;
 const EMPTY_WORKFLOW_DRAFT: WorkflowDraftContract = { schema_version: "workflow.contract.draft.v1", inputs: [], bindings: [], outputs: [] };
 const EMPTY_PORT_TYPE_REGISTRY: NodePortTypeRegistryRecord = { schema_version: "port-types.v1", types: [] };
-function exposedConfigValue(node: StudioFlowNode, configKey: string, fallback: unknown): unknown {
-  if (node.data.config && node.data.config[configKey] !== undefined) return node.data.config[configKey];
-  if (configKey === "text") return node.data.configText ?? fallback;
-  if (configKey === "artifact_id" || configKey === "character_id") return node.data.configText || node.data.outputArtifactIds?.[0] || fallback;
-  if (configKey === "artifact_type") return node.data.outputType ?? fallback;
-  const dataKey = LEGACY_CONFIG_DATA_FIELDS[configKey];
-  return dataKey && node.data[dataKey] !== undefined ? node.data[dataKey] : fallback;
-}
-
 function uniqueWorkflowInputKey(configKey: string, inputs: WorkflowInputDefinition[]): string {
   const base = configKey.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^[^a-z]+/, "") || "input";
   if (!inputs.some((input) => input.key === base)) return base;
@@ -215,6 +206,8 @@ function rawNodeSnapshot(node: StudioFlowNode): Record<string, unknown> {
       output,
       last_request_hash: node.data.lastRequestHash ?? null,
       attempt_count: node.data.attemptCount ?? 0,
+      duration_ms: node.data.durationMs ?? null,
+      cost_summary: node.data.lastCostSummary ?? null,
       logs: node.data.logs ?? [],
     },
   };
@@ -228,7 +221,7 @@ function NodeDetailSurface({ node, open, onClose, onTextOutputSave, children }: 
   const hasReferenceAnalysis = node.data.key === "reference.decompose" && Boolean(output?.text || node.data.outputArtifactIds?.[0]);
   const hasImageViews = output?.kind === "image" && Boolean(output.images?.length);
   const hasCharacterViews = output?.kind === "image" && node.data.outputType === "Character" && !hasImageViews;
-  const hasMedia = !modelUrl && (hasImageViews || Boolean(output?.url && ["image", "video"].includes(output.kind)));
+  const hasMedia = !modelUrl && (hasImageViews || Boolean(output?.url && ["image", "video", "audio"].includes(output.kind)));
   const hasMotionTrack = node.data.outputType === "MotionTrack" && Boolean(output);
   const hasText = !hasReferenceAnalysis && !hasMotionTrack && Boolean(output?.text && output.kind === "text");
   const hasOutput = Boolean(modelUrl) || hasReferenceAnalysis || hasMedia || hasMotionTrack || hasText;
@@ -241,7 +234,7 @@ function NodeDetailSurface({ node, open, onClose, onTextOutputSave, children }: 
         <button type="button" role="tab" aria-selected={view === "raw"} className={view === "raw" ? "active" : ""} onClick={() => setView("raw")}><Braces size={13} /> Raw data</button>
       </div>
       {view === "raw" ? <section className="node-detail-raw-data">
-        <header><span><small>Read-only snapshot</small><strong>{node.data.key}@{node.data.contractVersion ?? 1}</strong></span><b>{node.data.outputType ?? "Node"}</b></header>
+        <header><span><small>Draft · 저장 설정과 최근 실행 상태</small><strong>{node.data.key}@{node.data.contractVersion ?? 1}</strong></span><b>{node.data.outputType ?? "Node"}</b></header>
         <pre>{JSON.stringify(rawNodeSnapshot(node), null, 2)}</pre>
       </section> : <>
       {modelUrl && <section className="node-detail-media">
@@ -265,6 +258,7 @@ function NodeDetailSurface({ node, open, onClose, onTextOutputSave, children }: 
           </div>
         </header>
         <div className={node.data.outputType === "Character" ? "node-detail-character-stage" : undefined}>
+          {output.kind === "audio" && <audio controls preload="metadata" src={output.url} aria-label={output.title} />}
           {hasImageViews && output.images && <ImageOutputGallery images={output.images} />}
           {output.kind === "image" && !hasImageViews && !hasCharacterViews && <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -337,7 +331,7 @@ function propagateConnectedPrompts(nodes: StudioFlowNode[], edges: Edge[], sourc
     if (node.data.key !== "prompt.input") return node;
     const promptIndex = node.data.inputTypes?.indexOf("Prompt") ?? -1;
     if (promptIndex < 0) return node;
-    const promptEdge = edges.find((edge) => edge.target === node.id && edge.targetHandle === inputHandleId("Prompt", promptIndex));
+    const promptEdge = edges.find((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, promptIndex));
     if (!promptEdge || (sourceId && promptEdge.source !== sourceId)) return node;
     const upstreamText = promptOutputText(byId.get(promptEdge.source));
     if (!upstreamText || (!force && node.data.promptEdited) || node.data.configText === upstreamText) return node;
@@ -346,6 +340,7 @@ function propagateConnectedPrompts(nodes: StudioFlowNode[], edges: Edge[], sourc
       data: {
         ...node.data,
         configText: upstreamText,
+        config: { ...node.data.config, text: upstreamText },
         status: "SUCCEEDED" as NodeStatus,
         promptEdited: false,
       },
@@ -369,6 +364,8 @@ function reconcileExperimentState(nodes: StudioFlowNode[], edges: Edge[], experi
     const definition = definitions.find((item) => item.type_key === node.data.key && item.contract_version === (node.data.contractVersion ?? 1));
     if (!canRestoreExperiment(node, experiment, definition)) return node;
     if (node.data.outputEdited && node.data.output) return node;
+    if (experiment.status === "SUCCEEDED" && !canApplyExperiment(node, experiment, definition)) return node;
+    if (node.data.output && node.data.lastExperimentId !== experiment.id && !stepBusy(node.data.status)) return node;
     const deliberatelyStale = node.data.status === "STALE" && node.data.lastExperimentId === experiment.id;
     if (deliberatelyStale && node.data.output && node.data.outputArtifactIds?.length) return node;
     const status = experiment.status as NodeStatus;
@@ -395,7 +392,9 @@ function reconcileExperimentState(nodes: StudioFlowNode[], edges: Edge[], experi
         preview: output?.title,
         output,
         outputArtifactIds,
-        duration: experiment.duration_ms ? `${experiment.duration_ms}ms` : node.data.duration,
+        durationMs: experiment.duration_ms,
+        lastError: experiment.error,
+        lastCostSummary: experiment.cost_summary,
         lastRunAt: experiment.created_at,
         lastExperimentId: experiment.id,
         lastRequestHash: experiment.request_hash,
@@ -443,6 +442,16 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   const [publishError, setPublishError] = useState("");
   const [saveState, setSaveState] = useState<"Saved" | "Unsaved" | "Saving">("Saved");
   const [toast, setToast] = useState<{ tone: "success" | "error" | "info"; message: string } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const reportFieldError = useCallback((id: string, error?: string) => {
+    setFieldErrors((previous) => {
+      const next = { ...previous };
+      if (error) next[id] = error;
+      else delete next[id];
+      return next;
+    });
+  }, []);
+  const editingError = Object.values(fieldErrors)[0];
   const [graphRunning, setGraphRunning] = useState(false);
   const [graphProgress, setGraphProgress] = useState(0);
   const [activeCanvasRunId, setActiveCanvasRunId] = useState<string | null>(null);
@@ -463,8 +472,10 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   const selectNode = useStudioStore((state) => state.selectNode);
   const inspectorOpen = useStudioStore((state) => state.inspectorOpen);
   const setInspectorOpen = useStudioStore((state) => state.setInspectorOpen);
-  const { getViewport, screenToFlowPosition, setViewport } = useReactFlow<StudioFlowNode, Edge>();
+  const { getNodesBounds, getViewport, screenToFlowPosition, setViewport } = useReactFlow<StudioFlowNode, Edge>();
   const flowStageRef = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const pendingInputSource = useRef<string | null>(null);
   const lastCanvasPointerRef = useRef<{ x: number; y: number } | null>(null);
   const loadedRef = useRef(false);
   const sequenceRef = useRef(1);
@@ -487,11 +498,50 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     edgesRef.current = edges;
   }, [edges]);
 
+  const focusInputSource = useCallback((id: string) => {
+    if (!nodesRef.current.some((node) => node.id === id)) return;
+    selectNode(id);
+    if (window.matchMedia("(max-width: 640px)").matches) setInspectorOpen(false);
+    setNodes((items) => items.map((node) => Boolean(node.selected) === (node.id === id) ? node : { ...node, selected: node.id === id }));
+    setEdges((items) => items.map((edge) => edge.selected ? { ...edge, selected: false } : edge));
+
+    // Wait for the inspector to resize the stage. On tablets it overlays the canvas.
+    requestAnimationFrame(() => {
+      const stage = flowStageRef.current?.getBoundingClientRect();
+      if (!stage || useStudioStore.getState().selectedNodeId !== id) return;
+      const right = Math.min(stage.right, inspectorRef.current?.getBoundingClientRect().left ?? stage.right);
+      const width = right - stage.left;
+      const box = getNodesBounds([id]);
+      if (!box.width || !box.height || width <= 0) return;
+      const view = getViewport();
+      const left = view.x + box.x * view.zoom;
+      const top = view.y + box.y * view.zoom;
+      if (left >= 0 && top >= 0 && left + box.width * view.zoom <= width && top + box.height * view.zoom <= stage.height) return;
+      const zoom = Math.max(0.2, Math.min(view.zoom, (width - 32) / box.width, (stage.height - 32) / box.height));
+      void setViewport({
+        zoom,
+        x: width / 2 - (box.x + box.width / 2) * zoom,
+        y: stage.height / 2 - (box.y + box.height / 2) * zoom,
+      }, { duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 220 });
+    });
+  }, [getNodesBounds, getViewport, selectNode, setEdges, setInspectorOpen, setNodes, setViewport]);
+
+  const selectInputSource = (id: string) => {
+    if (!nodeDetailId) return focusInputSource(id);
+    // The detail route owns selection until the canvas route is restored.
+    pendingInputSource.current = id;
+    onCloseNodeDetail();
+  };
+
   useEffect(() => {
     const previousNodeDetailId = previousNodeDetailIdRef.current;
     previousNodeDetailIdRef.current = nodeDetailId;
-    if (previousNodeDetailId && !nodeDetailId) setInspectorOpen(true);
-  }, [nodeDetailId, setInspectorOpen]);
+    if (previousNodeDetailId && !nodeDetailId) {
+      setInspectorOpen(true);
+      if (pendingInputSource.current) focusInputSource(pendingInputSource.current);
+      pendingInputSource.current = null;
+    }
+  }, [focusInputSource, nodeDetailId, setInspectorOpen]);
 
   const finishSpaceHold = useCallback((commitPending: boolean) => {
     if (spaceHoldTimerRef.current !== null) {
@@ -788,12 +838,11 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     if (changes.some((change) => change.type !== "select")) markUnsaved();
   }, [markUnsaved, pushHistory, setEdges, setNodes]);
 
-  const disconnectInput = useCallback((nodeId: string, type: PortType, index: number) => {
+  const disconnectInput = useCallback((nodeId: string, type: PortType, index: number, edgeId?: string) => {
     const target = nodesRef.current.find((node) => node.id === nodeId);
     if (!target) return;
-    const handleId = inputHandleId(type, index);
     const isMatchingInput = (edge: Edge) => edge.target === nodeId
-      && (edge.targetHandle === handleId || (!edge.targetHandle && target.data.inputTypes?.length === 1));
+      && (edgeId === undefined || edge.id === edgeId) && inputPortMatches(target, edge.targetHandle, index);
     if (!edgesRef.current.some(isMatchingInput)) return;
     pushHistory();
     const nextEdges = edgesRef.current.filter((edge) => !isMatchingInput(edge));
@@ -822,7 +871,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     const targetPort = targetPortContract(connection, nodesRef.current, nodeDefinitions, portTypeRegistry);
     if (targetPort?.multiple) return true;
     const target = nodesRef.current.find((node) => node.id === connection.target);
-    const targetType = target?.data.inputTypes?.find((type, index) => connection.targetHandle === inputHandleId(type, index));
+    const targetType = target?.data.inputTypes?.find((_, index) => inputPortMatches(target, connection.targetHandle, index));
     if (!targetPort && targetType && target?.data.multiInputTypes?.includes(targetType)) return true;
     return !edgesRef.current.some((edge) => edge.target === connection.target && (targetPort ? targetPortContract(edge, nodesRef.current, nodeDefinitions, portTypeRegistry)?.key === targetPort.key : edge.targetHandle === connection.targetHandle));
   }, [nodeDefinitions, portTypeRegistry, registryConnectionCompatible]);
@@ -880,16 +929,27 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       data: {
         ...source.data,
         label: `${source.data.label} copy`,
-        status: source.data.requiredInputTypes?.length || (source.data.inputTypes?.length && source.data.inputsRequired !== false) ? "BLOCKED" : "READY",
+        status: (source.data.requiredInputTypes?.length ?? (source.data.inputTypes?.length && source.data.inputsRequired !== false)) ? "BLOCKED" : "READY",
         configText: source.data.key === "asset.upload" ? undefined : source.data.configText,
         preview: undefined,
         output: undefined,
         outputArtifactIds: undefined,
+        duration: undefined,
+        durationMs: undefined,
+        lastCostSummary: undefined,
+        lastCostUsd: undefined,
+        lastExperimentId: undefined,
+        lastRequestHash: undefined,
+        lastRunAt: undefined,
+        lastError: undefined,
+        executionMode: undefined,
+        outputEdited: undefined,
+        runProgress: undefined,
         attemptCount: 0,
         logs: [],
       },
     };
-    setNodes((current) => [...current, duplicate]);
+    setNodes((current) => refreshReadyStatuses([...current, duplicate], edgesRef.current));
     selectNode(duplicate.id);
     markUnsaved();
     notify("노드를 복제했습니다.", "success");
@@ -957,6 +1017,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
             data: {
               ...node.data,
               configText: value,
+              ...(node.data.config && "text" in node.data.config ? { config: { ...node.data.config, text: value } } : {}),
               status: promptStatus,
               output: selectedAssetOutput,
               preview: node.data.key === "asset.select" && value ? value : undefined,
@@ -1113,11 +1174,12 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       const invalidated = invalidateDescendants(current, edgesRef.current, nodeId);
       const updated = invalidated.map((node) => {
         if (node.id !== nodeId) return node;
-        if (!character) return { ...node, data: { ...node.data, status: "READY" as NodeStatus, configText: "", output: undefined, preview: undefined, outputArtifactIds: undefined, outputType: "Character" as PortType } };
+        if (!character) return { ...node, data: { ...node.data, status: "READY" as NodeStatus, configText: "", config: { ...node.data.config, character_id: "" }, output: undefined, preview: undefined, outputArtifactIds: undefined, outputType: "Character" as PortType } };
         return { ...node, data: {
           ...node.data,
           status: "SUCCEEDED" as NodeStatus,
           configText: character.id,
+          config: { ...node.data.config, character_id: character.id },
           preview: character.name,
           outputType: "Character" as PortType,
           outputArtifactIds: [character.id],
@@ -1189,11 +1251,29 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     return () => window.removeEventListener("paste", handlePaste);
   }, [drawingNodeId, insertClipboardImage, insertPastedAssetUrl]);
 
+  const stepError = useCallback((node: StudioFlowNode, graph: StudioFlowNode[], links: Edge[]) => {
+    const definition = nodeDefinitions.find((item) => item.type_key === node.data.key && item.contract_version === (node.data.contractVersion ?? 1));
+    if (!definition) return "노드 정의를 확인하세요.";
+    if (editingError && node.id === selectedNodeId) return editingError;
+    if (links.some((edge) => edge.target === node.id && !registryConnectionCompatible(edge, graph))) return "호환되지 않는 입력 연결을 확인하세요.";
+    return stepInputError(node, graph, links) ?? configError(definition, materializedConfig(node, definition));
+  }, [editingError, selectedNodeId, nodeDefinitions, registryConnectionCompatible]);
+  const graphErrors = useCallback(() => {
+    const errors = validateGraph(nodesRef.current, edgesRef.current, registryConnectionCompatible);
+    if (editingError) errors.push(editingError);
+    for (const node of nodesRef.current) {
+      const definition = nodeDefinitions.find((item) => item.type_key === node.data.key && item.contract_version === (node.data.contractVersion ?? 1));
+      const error = definition && configError(definition, materializedConfig(node, definition));
+      if (error) errors.push(`${node.data.label} · ${error}`);
+    }
+    return errors;
+  }, [editingError, nodeDefinitions, registryConnectionCompatible]);
+
   const runStep = useCallback(async (nodeId: string, automatic = false): Promise<boolean> => {
     const node = nodesRef.current.find((candidate) => candidate.id === nodeId);
-    if (!node || node.data.status === "RUNNING") return false;
+    if (!node || graphRunning || stepBusy(node.data.status) || (node.data.status === "WAITING_INPUT" && activeCanvasRunId)) return false;
     if (node.data.executable === false) return true;
-    const inputError = stepInputError(node, nodesRef.current, edgesRef.current);
+    const inputError = stepError(node, nodesRef.current, edgesRef.current);
     if (inputError) {
       if (!automatic) notify(inputError, "error");
       return false;
@@ -1212,7 +1292,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     cancelRunRef.current = false;
     setNodes((current) => {
       const invalidated = invalidateDescendants(current, edgesRef.current, nodeId);
-      return invalidated.map((candidate) => candidate.id === nodeId ? { ...candidate, data: { ...candidate.data, status: "QUEUED", runProgress: 0, logs: [...(candidate.data.logs ?? []), `${new Date().toLocaleTimeString("ko-KR")} · Step queued for Worker`] } } : candidate);
+      return invalidated.map((candidate) => candidate.id === nodeId ? { ...candidate, data: { ...candidate.data, status: "QUEUED", lastRunAt: new Date().toISOString(), lastError: undefined, runProgress: 0, logs: [...(candidate.data.logs ?? []), `${new Date().toLocaleTimeString("ko-KR")} · Step queued for Worker`] } } : candidate);
     });
     notify(`${node.data.label}을 Worker에 전달하는 중…`, "info");
     try {
@@ -1231,20 +1311,20 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     } catch (error) {
       const message = error instanceof Error ? error.message : "Canvas step execution failed";
       setGraphRunning(false);
-      setNodes((current) => current.map((candidate) => candidate.id === nodeId ? { ...candidate, data: { ...candidate.data, status: "FAILED", runProgress: undefined, logs: [...(candidate.data.logs ?? []), `${new Date().toLocaleTimeString("ko-KR")} · ${message}`] } } : candidate));
+      setNodes((current) => current.map((candidate) => candidate.id === nodeId ? { ...candidate, data: { ...candidate.data, status: "FAILED", lastError: message, runProgress: undefined, logs: [...(candidate.data.logs ?? []), `${new Date().toLocaleTimeString("ko-KR")} · ${message}`] } } : candidate));
       setExperimentHistoryError(message);
       markUnsaved();
       notify(message, "error");
       return false;
     }
-  }, [canvasId, canvasName, markUnsaved, nodeDefinitions, notify, saveNow, setNodes]);
+  }, [activeCanvasRunId, canvasId, canvasName, graphRunning, markUnsaved, nodeDefinitions, notify, saveNow, setNodes, stepError]);
 
   const validateAndOpen = useCallback(() => {
-    const errors = validateGraph(nodesRef.current, edgesRef.current, registryConnectionCompatible);
+    const errors = graphErrors();
     setCompileErrors(errors);
     setCompileOpen(true);
     notify(errors.length ? `${errors.length}개의 그래프 문제를 확인하세요.` : "그래프 검증을 통과했습니다.", errors.length ? "error" : "success");
-  }, [notify, registryConnectionCompatible]);
+  }, [notify, graphErrors]);
 
   const publishDraft = useCallback(async () => {
     if (!workflowDefinitionId) return;
@@ -1292,7 +1372,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
         if (!server) return node;
         // A targeted run marks skipped nodes complete in its execution snapshot.
         // Those placeholders are not new successful results for the Draft.
-        if (node.data.executable !== false && server.attempt_count === 0 && !server.output_artifact_ids.length && !Object.keys(server.output ?? {}).length) return node;
+        if (node.data.executable !== false && server.status === "SUCCEEDED" && server.attempt_count === 0 && !server.output_artifact_ids.length && !Object.keys(server.output ?? {}).length) return node;
         const output = Object.keys(server.output ?? {}).length ? server.output as CanvasOutput : undefined;
         const status = server.status as NodeStatus;
         const statusChanged = node.data.status !== status;
@@ -1305,7 +1385,11 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
             output: output ?? node.data.output,
             outputEdited: output ? false : node.data.outputEdited,
             outputArtifactIds: server.output_artifact_ids.length ? server.output_artifact_ids : node.data.outputArtifactIds,
-            duration: server.duration_ms ? `${server.duration_ms}ms` : node.data.duration,
+            durationMs: server.duration_ms,
+            lastRunAt: server.created_at,
+            lastExperimentId: output ? undefined : node.data.lastExperimentId,
+            lastError: server.error,
+            lastCostSummary: server.cost_summary,
             attemptCount: server.attempt_count,
             lastRequestHash: server.request_hash ?? node.data.lastRequestHash,
             lastCostUsd: server.cost_usd,
@@ -1322,13 +1406,18 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     });
     const targetRun = targetNodeId ? byNodeId.get(targetNodeId) : undefined;
     setGraphProgress(targetRun?.progress ?? run.progress);
-    const waiting = run.node_runs.find((node) => node.node_key === "candidate.select" && node.status === "WAITING_INPUT");
+    const awaiting = run.node_runs.filter((item) => item.status === "WAITING_INPUT");
+    const waiting = awaiting.find((item) => {
+      const target = nodesRef.current.find((node) => node.id === item.canvas_node_id);
+      const definition = nodeDefinitions.find((def) => def.type_key === item.node_key && def.contract_version === (target?.data.contractVersion ?? 1));
+      return nodeHumanGateMode(definition) === "select_artifact";
+    });
     if (waiting) {
       setCandidateNodeId(waiting.canvas_node_id);
       setSelectedCandidate(0);
       setCandidateOpen(true);
     }
-    const waitingApproval = run.node_runs.find((node) => node.node_key !== "candidate.select" && node.status === "WAITING_INPUT");
+    const waitingApproval = awaiting.find((item) => item !== waiting);
     if (waitingApproval && waitingInputNodeRef.current !== waitingApproval.canvas_node_id) {
       waitingInputNodeRef.current = waitingApproval.canvas_node_id;
       selectNode(waitingApproval.canvas_node_id);
@@ -1361,7 +1450,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     } else {
       setGraphRunning(true);
     }
-  }, [canvasId, notify, selectNode, selectedNodeId, setInspectorOpen, setNodes]);
+  }, [nodeDefinitions, canvasId, notify, selectNode, selectedNodeId, setInspectorOpen, setNodes]);
 
   const subscribeCanvasRun = useCallback((runId: string) => {
     canvasRunEventsRef.current?.close();
@@ -1386,7 +1475,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   }, [activeCanvasRunId, applyCanvasRunUpdate, subscribeCanvasRun]);
 
   const runGraph = useCallback(async () => {
-    const errors = validateGraph(nodesRef.current, edgesRef.current, registryConnectionCompatible);
+    const errors = graphErrors();
     if (errors.length) {
       setCompileErrors(errors);
       setCompileOpen(true);
@@ -1396,7 +1485,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     setGraphRunning(true);
     setGraphProgress(0);
     cancelRunRef.current = false;
-    setNodes((current) => current.map((node) => node.data.executable === false ? node : { ...node, data: { ...node.data, status: "QUEUED" as NodeStatus, runProgress: 0 } }));
+    setNodes((current) => current.map((node) => node.data.executable === false ? node : { ...node, data: { ...node.data, status: "QUEUED" as NodeStatus, lastRunAt: new Date().toISOString(), runProgress: 0 } }));
     try {
       const saved = await saveNow();
       if (!saved) throw new Error("Canvas snapshot save failed");
@@ -1414,7 +1503,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       setGraphRunning(false);
       notify(error instanceof Error ? error.message : "Canvas Run 시작에 실패했습니다.", "error");
     }
-  }, [applyCanvasRunUpdate, canvasId, canvasName, notify, registryConnectionCompatible, saveNow, setNodes, subscribeCanvasRun]);
+  }, [applyCanvasRunUpdate, canvasId, canvasName, notify, graphErrors, saveNow, setNodes, subscribeCanvasRun]);
 
   const stopGraph = async () => {
     cancelRunRef.current = true;
@@ -1490,25 +1579,30 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId);
   const selectedDefinition = selectedNode ? nodeDefinitions.find((definition) => definition.type_key === selectedNode.data.key && definition.contract_version === (selectedNode.data.contractVersion ?? 1)) : undefined;
-  const selectedExposableFields = selectedDefinition ? Object.entries(selectedDefinition.config_schema.properties).filter(([, field]) => field["x-workflow-input"]?.enabled) : [];
-  const exposeWorkflowInput = (configKey: string, field: NodeDefinitionRecord["config_schema"]["properties"][string]) => {
+  const exposeWorkflowInput = (configKey: string, field: NodeDefinitionRecord["config_schema"]["properties"][string], reuseKey?: string) => {
     if (!selectedNode || !field["x-workflow-input"]?.enabled) return;
+    if (editingError) { notify(editingError, "error"); return; }
     const path = `/config/${configKey}`;
     if (draftContract.bindings.some((binding) => binding.target.node_id === selectedNode.id && binding.target.path === path)) {
       setInputsPanelOpen(true);
       return;
     }
-    const key = uniqueWorkflowInputKey(configKey, draftContract.inputs);
-    const currentValue = exposedConfigValue(selectedNode, configKey, field.default);
+    const existing = reuseKey ? draftContract.inputs.find((item) => item.key === reuseKey && acceptsInput(field, item)) : undefined;
+    if (reuseKey && !existing) return;
+    const key = existing?.key ?? uniqueWorkflowInputKey(configKey, draftContract.inputs);
+    const currentValue = materializedConfig(selectedNode, selectedDefinition)[configKey];
+    const needsValue = currentValue === undefined || (["character", "artifact"].includes(field["x-workflow-input"].type) && !currentValue);
     const input: WorkflowInputDefinition = {
       key,
       label: field.title ?? configKey.replaceAll("_", " "),
       description: field.description,
       type: field["x-workflow-input"].type as WorkflowInputDefinition["type"],
-      required: false,
-      ...(currentValue !== undefined ? { default: currentValue } : {}),
+      required: needsValue,
+      ...(!needsValue ? { default: currentValue } : {}),
       ...(field.enum ? { options: field.enum } : {}),
       validation: {
+        ...(field.exclusiveMinimum !== undefined ? { exclusiveMinimum: field.exclusiveMinimum } : {}),
+        ...(field.pattern ? { pattern: field.pattern } : {}),
         ...(field.minimum !== undefined ? { minimum: field.minimum } : {}),
         ...(field.maximum !== undefined ? { maximum: field.maximum } : {}),
         ...(field.minLength !== undefined ? { min_length: field.minLength } : {}),
@@ -1517,11 +1611,11 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     };
     setDraftContract((current) => ({
       ...current,
-      inputs: [...current.inputs, input],
+      inputs: existing ? current.inputs : [...current.inputs, input],
       bindings: [...current.bindings, { target: { node_id: selectedNode.id, path }, value: { kind: "input", key } }],
     }));
     setSaveState("Unsaved");
-    notify(`${input.label}을 Workflow input으로 노출했습니다.`, "success");
+    notify(`${existing?.label ?? input.label} 실행 입력을 연결했습니다.`, "success");
   };
   const detailNode = nodeDetailId ? nodes.find((node) => node.id === nodeDetailId) : undefined;
   useEffect(() => {
@@ -1533,10 +1627,31 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     setInspectorOpen(true);
     onCloseNodeDetail();
   }, [onCloseNodeDetail, setInspectorOpen]);
-  const selectedInputError = selectedNode ? stepInputError(selectedNode, nodes, edges) : null;
+  const selectedInputError = selectedNode?.data.executable ? stepError(selectedNode, nodes, edges) : null;
+  const selectedBusy = !!selectedNode && stepBusy(selectedNode.data.status);
+  const [approving, setApproving] = useState(false);
+  const waitingForApproval = selectedNode?.data.status === "WAITING_INPUT" && !!activeCanvasRunId;
+  const locked = selectedBusy || graphRunning || waitingForApproval;
+  const estimate = selectedDefinition?.display.cost_label;
+  const showEstimate = estimate && !/^\$0(?:\.0+)?$/.test(estimate)
+    && selectedNode?.data.model === selectedDefinition?.execution.model_alias;
+
   const approveCaptionLayout = async () => {
     if (!activeCanvasRunId || !selectedNode) return;
-    const captionConfig = selectedNode.data.config ?? {};
+    const captionConfig = { ...selectedNode.data.config };
+    if (editingError) { notify(editingError, "error"); return; }
+    if ("caption_document" in captionConfig) {
+      let document = captionConfig.caption_document as RichCaptionDocument | undefined;
+      if (richCaptionDocumentIsEmpty(document)) {
+        const source = nodes.find((item) => item.data.outputType === "Subtitle" && edges.some((edge) => edge.source === item.id && edge.target === selectedNode.id));
+        const srt = source?.data.output?.text;
+        if (!srt?.includes("-->")) { notify("자막 내용을 입력하거나 시간 정보가 있는 자막을 연결하세요.", "error"); return; }
+        document = richCaptionDocumentFromSrt(srt, Number(captionConfig.caption_font_size ?? 54));
+      }
+      const problem = document && captionDocumentErrors(document)[0];
+      if (!document || richCaptionDocumentIsEmpty(document) || problem) { notify(problem || "자막 내용을 확인하세요.", "error"); return; }
+      captionConfig.caption_document = document;
+    }
     const approvalSchema = selectedDefinition?.execution.approval_schema as { properties?: Record<string, unknown>; required?: string[] } | undefined;
     const approvalParameters = approvalSchema
       ? Object.fromEntries(Object.keys(approvalSchema.properties ?? {}).flatMap((key) => captionConfig[key] === undefined ? [] : [[key, captionConfig[key]]]))
@@ -1552,11 +1667,14 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       return;
     }
     try {
+      setApproving(true);
       const run = await frameflowApi.approveCanvasNode(activeCanvasRunId, selectedNode.id, approvalParameters);
       applyCanvasRunUpdate(run);
       notify("입력을 확정했습니다. 남은 Step을 계속 실행합니다.", "success");
     } catch (error) {
       notify(error instanceof Error ? error.message : "자막 레이아웃 승인에 실패했습니다.", "error");
+    } finally {
+      setApproving(false);
     }
   };
   const showExperimentHistory = Boolean(selectedNode?.data.executable !== false && selectedDefinition?.execution.kind !== "human_gate");
@@ -1565,10 +1683,28 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     let active = true;
     frameflowApi.listExperiments(canvasId, selectedNodeId)
       .then((items) => { if (active) { setExperimentHistory(items); setExperimentHistoryNodeId(selectedNodeId); setExperimentHistoryError(null); } })
-      .catch((error) => { if (active) { setExperimentHistoryNodeId(selectedNodeId); setExperimentHistoryError(error instanceof Error ? error.message : "Experiment history failed"); } });
+      .catch((error) => { if (active) { setExperimentHistory([]); setExperimentHistoryNodeId(selectedNodeId); setExperimentHistoryError(error instanceof Error ? error.message : "Experiment history failed"); } });
     return () => { active = false; };
   }, [canvasId, selectedNodeId, showExperimentHistory]);
   const visibleExperimentHistory = experimentHistoryNodeId === selectedNodeId ? experimentHistory : [];
+
+  const applyExperiment = (experiment: ExperimentRun) => {
+    if (!selectedNode || locked || !canApplyExperiment(selectedNode, experiment, selectedDefinition)) return;
+    pushHistory();
+    setNodes((current) => {
+      const updated = invalidateDescendants(current, edgesRef.current, selectedNode.id).map((node) => node.id !== selectedNode.id ? node : {
+        ...node,
+        data: { ...node.data, status: "SUCCEEDED" as NodeStatus, output: experiment.output, outputEdited: false,
+          preview: experiment.output.title, outputArtifactIds: experiment.output_artifact_ids, lastExperimentId: experiment.id,
+          lastRequestHash: experiment.request_hash, lastRunAt: experiment.created_at, executionMode: experiment.execution_mode,
+          durationMs: experiment.duration_ms, lastCostSummary: experiment.cost_summary, lastCostUsd: experiment.cost_usd,
+          lastError: undefined, attemptCount: undefined, runProgress: undefined, logs: [] },
+      });
+      return refreshReadyStatuses(propagateConnectedPrompts(updated, edgesRef.current, selectedNode.id), edgesRef.current);
+    });
+    markUnsaved();
+    notify("실행 결과를 적용했습니다. 실행 취소로 되돌릴 수 있습니다.", "success");
+  };
 
   const markExperimentBaseline = async (experimentId: string) => {
     try {
@@ -1597,6 +1733,10 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   const nodeDetailOpen = Boolean(nodeDetailId && selectedNode?.id === nodeDetailId);
   const showInspector = Boolean(!nodeDetailId && inspectorOpen && selectedNode && !["utility.sticky", "utility.drawing"].includes(selectedNode.data.key));
   const nodeActions = useMemo<NodeActions>(() => ({
+    canRun: (id) => {
+      const item = nodes.find((candidate) => candidate.id === id);
+      return !!item && !graphRunning && !stepBusy(item.data.status) && !(item.data.status === "WAITING_INPUT" && activeCanvasRunId) && !stepError(item, nodes, edges);
+    },
     runStep: (nodeId) => void runStep(nodeId),
     openNodeDetails: (nodeId) => { selectNode(nodeId); setInspectorOpen(false); onOpenNodeDetail(nodeId); },
     updateConfig: updateNodeConfig,
@@ -1614,7 +1754,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     beginSpaceHold,
     assetOptions,
     characterOptions,
-  }), [assetOptions, beginSpaceHold, characterOptions, edges, importNodeAssetUrl, nodes, onOpenNodeDetail, runStep, selectNode, selectStoredAsset, selectStoredCharacter, setInspectorOpen, updateNodeConfig, updateStickyColor, uploadNodeAsset]);
+  }), [activeCanvasRunId, graphRunning, stepError, assetOptions, beginSpaceHold, characterOptions, edges, importNodeAssetUrl, nodes, onOpenNodeDetail, runStep, selectNode, selectStoredAsset, selectStoredCharacter, setInspectorOpen, updateNodeConfig, updateStickyColor, uploadNodeAsset]);
 
   return (
     <div className={`canvas-shell ${paletteOpen ? "" : "palette-hidden"} ${showInspector ? "with-inspector" : ""}`}>
@@ -1630,7 +1770,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
         <div className="canvas-toolbar-spacer" />
         {workflowDefinitionId && <Button variant="secondary" type="button" onClick={() => setInputsPanelOpen(true)}><Braces size={14} /> Inputs {draftContract.inputs.length} · Outputs {draftContract.outputs.length}</Button>}
         <Button variant="secondary" className="canvas-validate-button" type="button" onClick={validateAndOpen}><CircleGauge size={15} /> Validate</Button>
-        {workflowDefinitionId && <Button variant="secondary" type="button" onClick={() => { setPublishError(""); if (draftContract.outputs.length) setPublishReviewOpen(true); else setInputsPanelOpen(true); }} disabled={publishing || graphRunning}><GitFork size={14} /> {publishing ? "Publishing…" : baseVersionId ? "Publish next" : "Publish v1"}</Button>}
+        {workflowDefinitionId && <Button variant="secondary" type="button" onClick={() => { setPublishError(""); if (draftContract.outputs.length) setPublishReviewOpen(true); else setInputsPanelOpen(true); }} disabled={publishing || graphRunning || !!editingError}><GitFork size={14} /> {publishing ? "Publishing…" : baseVersionId ? "Publish next" : "Publish v1"}</Button>}
         <div className="cost-estimate"><span><CircleDollarSign size={13} /> Est. ${cost.toFixed(2)}</span><small>{nodes.length} steps · {edges.length} connections</small></div>
         {graphRunning && <Button variant="secondary" className="run-stop" type="button" onClick={stopGraph}><CircleStop size={15} /> Stop</Button>}
         <Button className="run-button" type="button" onClick={validateAndOpen} disabled={graphRunning}>
@@ -1702,68 +1842,56 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
 
       {(showInspector || nodeDetailOpen) && selectedNode && (
         <NodeDetailSurface key={selectedNode.id} node={selectedNode} open={nodeDetailOpen} onClose={closeNodeDetail} onTextOutputSave={saveSelectedTextOutput}>
-        <aside className={`node-inspector ${nodeDetailOpen ? "node-detail-inspector" : ""}`}>
-          <div className="inspector-heading"><div><span className="subtle-label">Node inspector</span><strong>{selectedNode.data.label}</strong></div><Button variant="ghost" size="icon-sm" className="size-[25px] min-h-[25px]" type="button" onClick={nodeDetailOpen ? closeNodeDetail : () => setInspectorOpen(false)} aria-label="Close node inspector"><PanelRightClose size={16} /></Button></div>
-          <div className="inspector-status"><CanvasNodeStatus data={selectedNode.data} /><span>{selectedNode.data.key}</span></div>
-          <div className="inspector-tabs"><span className="active">Settings</span></div>
-          <div className="inspector-content">
-            {selectedNode.data.executable !== false && <Button className="step-run-button" type="button" onClick={() => void runStep(selectedNode.id)} disabled={selectedNode.data.status === "RUNNING" || graphRunning || !!selectedInputError}>
-              {selectedNode.data.status === "RUNNING" ? <><RefreshCw className="spin" size={15} /> Running step…</> : <><Play size={14} fill="currentColor" /> Run this step</>}
-            </Button>}
-            <p className={`step-run-help ${selectedInputError ? "has-error" : ""}`}>{selectedNode.data.executable === false ? "입력 또는 Canvas 정리용 노드입니다." : selectedInputError ?? "이 Step만 실행합니다. 연결된 입력을 사용합니다."}</p>
-            <NodeInspectorEditor
-              node={selectedNode}
-              definition={selectedDefinition}
-              nodes={nodes}
-              edges={edges}
-              models={models}
-              projectSkills={projectSkills}
-              activeCanvasRunId={activeCanvasRunId}
-              onChange={updateSelectedData}
-              onApproveCaptionLayout={() => void approveCaptionLayout()}
-              onOpenCandidate={() => { setCandidateNodeId(selectedNode.id); setSelectedCandidate(0); setCandidateOpen(true); }}
-            />
-            {workflowDefinitionId && selectedExposableFields.length > 0 && <div className="rounded-lg border border-[#d8dad3] bg-[#f7f7f3] p-2.5">
-              <div className="mb-2 flex items-center justify-between"><span><small className="block text-[10px] uppercase tracking-[.08em] text-[#858980]">Workflow contract</small><strong className="text-xs text-[#3e413b]">Expose settings as inputs</strong></span><Button type="button" variant="ghost" size="sm" onClick={() => setInputsPanelOpen(true)}><Braces size={13} /> {draftContract.inputs.length}</Button></div>
-              <div className="flex flex-wrap gap-1.5">{selectedExposableFields.map(([configKey, field]) => {
-                const binding = draftContract.bindings.find((item) => item.target.node_id === selectedNode.id && item.target.path === `/config/${configKey}`);
-                const inputKey = binding?.value.kind === "input" ? binding.value.key : undefined;
-                return <button type="button" className={`rounded-md border px-2 py-1 text-[10px] ${binding ? "border-[#8178e8] bg-[#eeecff] text-[#554ca8]" : "border-[#d3d5ce] bg-white text-[#666a62]"}`} onClick={() => exposeWorkflowInput(configKey, field)} key={configKey}>{binding ? `${field.title ?? configKey} · ${inputKey}` : `+ ${field.title ?? configKey}`}</button>;
-              })}</div>
-            </div>}
-            <label className="field-label"><span>Node name</span><Input value={selectedNode.data.label} onChange={(event) => updateSelectedData({ label: event.target.value })} /></label>
-            <label className="field-label"><span>Description</span><Textarea value={selectedNode.data.description} onChange={(event) => updateSelectedData({ description: event.target.value })} /></label>
-            {selectedNode.data.model && selectedNode.data.kind !== "generate" && !selectedDefinition && <label className="field-label"><span>Runtime engine</span><Input value={selectedNode.data.model} readOnly /><small>로컬 실행 엔진과 버전이 실행 이력에 고정됩니다.</small></label>}
-            <div className="inspector-section-title"><span>Input contracts</span><Braces size={14} /></div>
-            {(selectedNode.data.inputTypes?.length ? selectedNode.data.inputTypes : ["Source node"]).map((type, index) => {
-              const connectionCount = type === "Source node" ? 0 : edges.filter((edge) => edge.target === selectedNode.id && inputPortMatches(selectedNode, edge.targetHandle, index)).length;
-              const connected = connectionCount > 0;
-              const required = selectedNode.data.requiredInputTypes?.includes(type as PortType) ?? selectedNode.data.inputsRequired !== false;
-              const optional = !required;
-              const acceptsMany = selectedNode.data.multiInputTypes?.includes(type as PortType);
-              return <div className="port-contract" key={`${type}-${index}`}><span className={`contract-dot type-${String(type).toLowerCase()}`} /><span><strong>{type}{acceptsMany ? " × N" : ""}</strong><small>{type === "Source node" ? "No input required" : connected ? `${connectionCount} connected` : optional ? "Optional input" : "Required · not connected"}</small></span>{type !== "Source node" && (connected ? <span className="contract-status"><CircleCheck size={15} /><button type="button" className="contract-disconnect" onClick={() => disconnectInput(selectedNode.id, type as PortType, index)} aria-label={`${type} 입력 연결 해제`} title={`${type} 입력 연결 해제`}><Unlink2 size={13} /> 해제</button></span> : optional ? <span className="optional-port">Optional</span> : <CircleAlert size={15} className="contract-warning" />)}</div>;
-            })}
-            <div className="inspector-section-title"><span>Runtime</span><CircleGauge size={14} /></div>
-            <div className="runtime-grid"><div><small>Last duration</small><strong>{selectedNode.data.duration ?? "—"}</strong></div><div><small>Est. cost</small><strong>{selectedNode.data.cost ?? (selectedDefinition?.execution.kind === "provider" ? "Provider billed" : "$0.00")}</strong></div><div><small>Attempts</small><strong>{selectedNode.data.attemptCount ?? 0}</strong></div><div><small>Output</small><strong>{selectedNode.data.outputType ?? "—"}</strong></div></div>
-            {!!selectedNode.data.logs?.length && <div className="node-execution-logs" aria-label="Node execution logs">
-              <header><span>Execution logs</span><small>{selectedNode.data.logs.length} events</small></header>
-              {selectedNode.data.logs.slice(-8).map((entry, index) => <p key={`${index}-${entry}`}>{entry}</p>)}
-            </div>}
-            {showExperimentHistory && <div className="experiment-history">
-              <div className="experiment-history-head"><span><ListRestart size={13} /> Experiment history</span><small>{visibleExperimentHistory.length} runs</small></div>
-              {experimentHistoryNodeId === selectedNodeId && experimentHistoryError && <p className="experiment-history-state error">{experimentHistoryError}</p>}
-              {experimentHistoryNodeId === selectedNodeId && !experimentHistoryError && !visibleExperimentHistory.length && <p className="experiment-history-state">이 설정으로 저장된 실행이 없습니다.</p>}
-              {visibleExperimentHistory.map((experiment) => <article className={`experiment-run ${experiment.is_baseline ? "baseline" : ""}`} key={experiment.id}>
-                <div><strong>{experiment.model_alias.replace("google.", "")}</strong><time>{new Date(experiment.created_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time></div>
-                <p>{experiment.prompt}</p>
-                <div className="experiment-run-meta"><span>{experiment.cache_hit ? "Cache" : experiment.execution_mode}</span><span>{experiment.duration_ms}ms</span><CostValue cost={experiment.cost_summary} legacyCost={experiment.cost_usd} /><code>{experiment.request_hash.slice(0, 7)}</code></div>
-                <div className="experiment-run-actions">{experiment.is_baseline ? <span><BadgeCheck size={12} /> Baseline</span> : <button type="button" onClick={() => void markExperimentBaseline(experiment.id)}>Set baseline</button>}<button type="button" onClick={() => updateSelectedData({ status: "SUCCEEDED", output: experiment.output, outputEdited: false, preview: experiment.output.title, lastExperimentId: experiment.id, outputArtifactIds: experiment.output_artifact_ids })}>Show result</button></div>
-              </article>)}
-            </div>}
-            {selectedNode.data.preview && <div className="step-output-preview"><span>Latest output</span><strong>{selectedNode.data.preview}</strong></div>}
+        <aside ref={inspectorRef} className={`node-inspector ${nodeDetailOpen ? "node-detail-inspector" : ""}`}>
+          <div className="inspector-heading">
+            <Input aria-label="노드 이름" title={selectedNode.data.label} value={selectedNode.data.label} onChange={(event) => updateSelectedData({ label: event.target.value })} />
+            <Button variant="ghost" size="icon-sm" type="button" onClick={nodeDetailOpen ? closeNodeDetail : () => setInspectorOpen(false)} aria-label="Close node inspector"><PanelRightClose size={16} /></Button>
           </div>
-          <div className="inspector-edit-actions"><Button variant="secondary" type="button" onClick={duplicateSelected}><Copy size={14} /> Duplicate</Button><Button variant="danger" type="button" onClick={deleteSelected}><Trash2 size={14} /> Delete</Button></div>
-          {selectedNode.data.executable !== false && <div className="inspector-actions"><Button variant="secondary" size="sm" className="min-w-0 px-1 text-[length:var(--text-2xs)]" type="button" onClick={() => void runStep(selectedNode.id)} disabled={!!selectedInputError}><ListRestart size={13} /> Retry</Button><Button variant="secondary" size="sm" className="min-w-0 px-1 text-[length:var(--text-2xs)]" type="button" disabled={!!selectedInputError} onClick={() => { updateSelectedData({ status: selectedNode.data.requiredInputTypes?.length || (selectedNode.data.inputTypes?.length && selectedNode.data.inputsRequired !== false) ? "BLOCKED" : "READY" }); window.setTimeout(() => void runStep(selectedNode.id), 0); }}><RefreshCw size={13} /> Regenerate</Button><Button variant="secondary" size="sm" className="min-w-0 px-1 text-[length:var(--text-2xs)]" type="button" onClick={duplicateSelected}><GitFork size={13} /> Fork</Button></div>}
+          <div className="inspector-status">
+            <CanvasNodeStatus data={selectedNode.data} />
+            {!nodeDetailOpen && <button type="button" onClick={() => nodeActions.openNodeDetails(selectedNode.id)}>상세 보기 <ChevronRight size={13} /></button>}
+          </div>
+          <div className="inspector-content">
+            <NodeResult node={selectedNode} />
+            <InputConnections node={selectedNode} nodes={nodes} edges={edges} selectSource={selectInputSource} disconnect={disconnectInput} locked={locked} />
+            <InspectorContext.Provider value={{ nodeId: selectedNode.id, contract: workflowDefinitionId ? draftContract : undefined,
+              expose: exposeWorkflowInput, manage: () => setInputsPanelOpen(true), report: reportFieldError }}>
+              <fieldset disabled={selectedBusy || (graphRunning && !waitingForApproval)} className="inspector-editor">
+                <NodeInspectorEditor node={selectedNode} definition={selectedDefinition} nodes={nodes} edges={edges}
+                  models={models} projectSkills={projectSkills} assets={assetOptions} characters={characterOptions}
+                  editText={updateNodeConfig} selectCharacter={selectStoredCharacter}
+                  onChange={updateSelectedData}
+                  onOpenCandidate={() => { setCandidateNodeId(selectedNode.id); setSelectedCandidate(0); setCandidateOpen(true); }} />
+              </fieldset>
+            </InspectorContext.Provider>
+            {selectedNode.data.executable !== false && <NodeHistory node={selectedNode} definition={selectedDefinition}
+              history={showExperimentHistory ? visibleExperimentHistory : []} error={experimentHistoryNodeId === selectedNode.id ? experimentHistoryError : null}
+              locked={locked} apply={applyExperiment} baseline={markExperimentBaseline} />}
+            <details className="inspector-group node-info">
+              <summary>노드 정보</summary>
+              <label className="field-label"><span>설명</span><Textarea rows={3} value={selectedNode.data.description} onChange={(event) => updateSelectedData({ description: event.target.value })} /></label>
+              <small>{selectedNode.data.key}@{selectedNode.data.contractVersion ?? 1}</small>
+              {selectedDefinition && <small>{selectedNode.data.model ?? selectedDefinition.execution.model_alias} · {selectedDefinition.execution.revision}</small>}
+              {selectedNode.data.outputPorts?.map((port) => <small key={port.key}>출력 · {port.label} · {port.type}</small>)}
+            </details>
+          </div>
+          {waitingForApproval && nodeHumanGateMode(selectedDefinition) === "approve" && <div className="inspector-run">
+            <Button className="step-run-button" type="button" disabled={approving || !!editingError} onClick={() => void approveCaptionLayout()}>
+              {approving ? "확정 중…" : "확정하고 계속"}
+            </Button>
+          </div>}
+          {selectedNode.data.executable !== false && !waitingForApproval && <div className="inspector-run">
+            {selectedInputError ? <p className="step-run-help has-error" role="status">{selectedInputError}</p> :
+              showEstimate && !locked && <small>예상 비용 · {estimate}</small>}
+            <Button className="step-run-button" type="button" onClick={() => void runStep(selectedNode.id)} disabled={locked || !!selectedInputError}>
+              {selectedBusy ? <><RefreshCw className="spin" size={15} /> 실행 대기 또는 진행 중</> : <><Play size={14} fill="currentColor" />
+                {selectedNode.data.status === "FAILED" ? "다시 시도" : selectedNode.data.output ? "다시 실행" : "실행"}</>}
+            </Button>
+          </div>}
+          <div className="inspector-edit-actions">
+            <Button variant="ghost" type="button" onClick={duplicateSelected}><Copy size={14} /> 복제</Button>
+            <Button variant="ghost" type="button" disabled={locked} onClick={deleteSelected}><Trash2 size={14} /> 삭제</Button>
+          </div>
         </aside>
         </NodeDetailSurface>
       )}

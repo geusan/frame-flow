@@ -4,38 +4,12 @@ import type { StudioFlowNode } from "@/lib/canvas-model";
 import type { CanvasDocumentV1, NodeDefinitionRecord, NodePortTypeRegistryRecord } from "@/lib/api";
 import { nodeTemplateFromDefinition } from "./contracts";
 
-export const LEGACY_CONFIG_DATA_FIELDS: Record<string, keyof StudioFlowNode["data"]> = {
-  resolution: "resolution",
-  aspect_ratio: "aspectRatio",
-  output_count: "batchSize",
-  character_name: "characterName",
-  shot_count: "shotCount",
-  duration_seconds: "durationSeconds",
-  lora_url: "loraUrl",
-  lora_scale: "loraScale",
-  trigger_word: "triggerWord",
-  transition: "transition",
-  target_duration_seconds: "targetDurationSeconds",
-  source_language: "sourceLanguage",
-  separate_music: "separateMusic",
-  scene_threshold: "sceneThreshold",
-  motion_sample_fps: "motionSampleFps",
-  motion_max_width: "motionMaxWidth",
-  motion_min_confidence: "motionMinConfidence",
-  motion_face_blendshapes: "motionFaceBlendshapes",
-  target_language: "targetLanguage",
-  voice_name: "voiceName",
-  caption_x: "captionX",
-  caption_y: "captionY",
-  caption_align: "captionAlign",
-  caption_font_size: "captionFontSize",
-  skill_id: "skillId",
-};
+import { LEGACY_CONFIG_DATA_FIELDS } from "./legacy-canvas-loader";
 
 const canvasElementKeys = new Set(["utility.sticky", "folder.group", "asset.upload", "utility.drawing"]);
 const runtimeFields = new Set([
   "status", "preview", "attemptCount", "lastRunAt", "logs", "output", "outputEdited", "lastExperimentId",
-  "outputArtifactIds", "lastRequestHash", "executionMode", "lastCostUsd", "runProgress", "promptEdited",
+  "outputArtifactIds", "lastRequestHash", "executionMode", "lastCostUsd", "lastCostSummary", "durationMs", "lastError", "runProgress", "promptEdited",
 ]);
 const contractDerivedFields = new Set([
   "key", "label", "description", "icon", "kind", "inputTypes", "inputsRequired", "requiredInputTypes", "multiInputTypes",
@@ -48,7 +22,7 @@ function definitionForNode(node: StudioFlowNode, definitions: NodeDefinitionReco
   return definitions.find((definition) => definition.type_key === node.data.key && definition.contract_version === (node.data.contractVersion ?? 1));
 }
 
-function materializedConfig(node: StudioFlowNode, definition: NodeDefinitionRecord | undefined): Record<string, unknown> {
+export function materializedConfig(node: StudioFlowNode, definition: NodeDefinitionRecord | undefined): Record<string, unknown> {
   const config = { ...(node.data.config ?? {}) };
   const preferLegacy = definition?.editor.kind === "legacy";
   for (const [configKey, dataKey] of Object.entries(LEGACY_CONFIG_DATA_FIELDS)) {

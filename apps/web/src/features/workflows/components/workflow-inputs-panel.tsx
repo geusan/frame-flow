@@ -2,6 +2,8 @@
 
 import { Braces, Link2, Plus, Trash2, X } from "lucide-react";
 
+import { NumberField, StringField } from "@/features/nodes/inspector-field";
+import { acceptsInput, fieldError, type FieldSchema } from "@/features/nodes/inspector-values";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -13,10 +15,25 @@ import type { NodeDefinitionRecord } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
 import type { WorkflowDraftContract, WorkflowInputDefinition } from "@/lib/api";
 
-function defaultEditor(input: WorkflowInputDefinition, onChange: (value: unknown) => void) {
-  if (input.type === "boolean") return <NativeSelect value={String(Boolean(input.default))} onChange={(event) => onChange(event.target.value === "true")}><option value="true">On</option><option value="false">Off</option></NativeSelect>;
-  if ((input.type === "enum" || input.type === "model_alias") && input.options?.length) return <NativeSelect value={String(input.default ?? "")} onChange={(event) => onChange(event.target.value)}>{input.options.map((option) => <option value={String(option)} key={String(option)}>{String(option)}</option>)}</NativeSelect>;
-  return <Input type={input.type === "integer" || input.type === "number" ? "number" : "text"} value={String(input.default ?? "")} onChange={(event) => onChange(input.type === "integer" || input.type === "number" ? Number(event.target.value) : event.target.value)} placeholder={input.type === "artifact" ? "Artifact ID" : input.type === "character" ? "Character Artifact ID" : "Default value"} />;
+function defaultEditor(input: WorkflowInputDefinition, fields: FieldSchema[], onChange: (value: unknown) => void) {
+  const name = input.key;
+  const label = `${input.label} 실행 기본값`;
+  if (input.type === "boolean") return <NativeSelect aria-label={label} value={String(input.default ?? "")} onChange={(event) => onChange(event.target.value === "true")}>
+    <option value="" disabled>미지정</option><option value="true">켜짐</option><option value="false">꺼짐</option></NativeSelect>;
+  if (input.options?.length) return <NativeSelect aria-label={label} value={String(input.default ?? "")}
+    onChange={(event) => onChange(input.options?.find((item) => String(item) === event.target.value))}>
+    <option value="" disabled>미지정</option>
+    {input.options.map((option) => <option value={String(option)} key={option}>{String(option)}</option>)}</NativeSelect>;
+  if (input.type === "number" || input.type === "integer") {
+    const field: FieldSchema = { type: fields.some((item) => item.type === "integer") ? "integer" : input.type };
+    for (const constraint of [input.validation ?? {}, ...fields]) {
+      if (typeof constraint.minimum === "number") field.minimum = Math.max(field.minimum ?? -Infinity, constraint.minimum);
+      if (typeof constraint.maximum === "number") field.maximum = Math.min(field.maximum ?? Infinity, constraint.maximum);
+      if (typeof constraint.exclusiveMinimum === "number") field.exclusiveMinimum = Math.max(field.exclusiveMinimum ?? -Infinity, constraint.exclusiveMinimum);
+    }
+    return <NumberField field={field} name={name} label={label} value={input.default} optional onChange={onChange} />;
+  }
+  return <StringField field={fields[0] ?? { type: "string" }} name={name} label={label} value={String(input.default ?? "")} onChange={onChange} />;
 }
 
 export function WorkflowInputsPanel({ open, contract, nodes, edges, definitions, onOpenChange, onChange }: {
@@ -50,14 +67,23 @@ export function WorkflowInputsPanel({ open, contract, nodes, edges, definitions,
       {!contract.inputs.length && <div className="rounded-xl border border-dashed border-[#cfd1ca] bg-white p-5 text-center"><Braces className="mx-auto mb-2 text-[#858980]" size={22} /><strong className="block text-sm text-[#3f423c]">No exposed inputs</strong><p className="mt-1 text-xs text-[#777b72]">Node Inspector에서 변수화 가능한 설정을 선택하세요.</p></div>}
       <Button type="button" variant="secondary" size="sm" onClick={addInput}><Plus size={13} /> Add input</Button>
       <div className="mt-3 flex flex-col gap-3">{contract.inputs.map((input, index) => {
-        const binding = contract.bindings.find((item) => item.value.kind === "input" ? item.value.key === input.key : item.value.input_keys.includes(input.key));
+        const bindings = contract.bindings.filter((item) => item.value.kind === "input" ? item.value.key === input.key : item.value.input_keys.includes(input.key));
+        const matched = bindings.flatMap((binding) => targets.filter((target) => binding.target.node_id === target.nodeId && binding.target.path === target.path));
+        const fields = bindings.filter((item) => item.value.kind === "input").flatMap((binding) => matched.filter((target) => binding.target.node_id === target.nodeId && binding.target.path === target.path).map((target) => target.field));
+        const error = fields.map((field) => fieldError(field, input.default, false)).find(Boolean);
         return <article className="rounded-xl border border-[#d8dad3] bg-white p-3" key={index}>
           <div className="mb-3 flex items-center justify-between"><span><small className="block text-[10px] uppercase tracking-[.08em] text-[#888c83]">{input.type}</small><strong className="text-sm text-[#30332d]">{input.label}</strong></span><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove input ${input.label}`} onClick={() => removeInput(input)}><Trash2 size={13} /></Button></div>
           <div className="grid grid-cols-2 gap-2"><label className="field-label"><span>Key</span><Input value={input.key} onChange={(event) => patchInput(index, { key: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} /></label><label className="field-label"><span>Label</span><Input value={input.label} onChange={(event) => patchInput(index, { label: event.target.value })} /></label></div>
           <label className="field-label"><span>Type</span><NativeSelect value={input.type} onChange={(event) => patchInput(index, { type: event.target.value as WorkflowInputDefinition["type"], default: undefined })}>{["prompt", "string", "integer", "number", "boolean", "enum", "artifact", "character", "model_alias"].map((type) => <option key={type} value={type}>{type}</option>)}</NativeSelect></label>
           <label className="field-label"><span className="flex items-center justify-between">Required <Switch checked={Boolean(input.required)} onCheckedChange={(required) => patchInput(index, required ? { required, default: undefined } : { required })} /></span></label>
-          {!input.required && <label className="field-label"><span>Default</span>{defaultEditor(input, (value) => patchInput(index, { default: value }))}</label>}
-          {binding && <div className="mt-2 flex items-center gap-1.5 rounded-md bg-[#f0f1ec] px-2 py-1.5 text-[10px] text-[#666a61]"><Link2 size={11} /><code>{binding.target.node_id}{binding.target.path}</code></div>}
+          {!input.required && <div className="inspector-field mt-3"><span>실행 기본값</span>
+            {defaultEditor(input, fields, (value) => patchInput(index, { default: value }))}
+            {error && <small role="alert" className="text-red-700">{error}</small>}
+          </div>}
+          {bindings.length > 0 && <div className="mt-2 rounded-md bg-[#f0f1ec] px-2 py-1.5 text-xs text-[#54584f]">
+            <span className="flex items-center gap-1"><Link2 size={12} /> {bindings.length}개 설정에 연결됨</span>
+            {matched.map((target) => <p key={target.nodeId + target.path}>{target.label}</p>)}
+          </div>}
         </article>;
       })}</div>
       <section className="mt-6 border-t pt-4">
@@ -65,7 +91,7 @@ export function WorkflowInputsPanel({ open, contract, nodes, edges, definitions,
         <p className="mb-3 text-xs text-[#777b72]">같은 입력을 여러 설정에 연결하거나, 문자열 설정에 {"{{topic}}"} 형태의 템플릿을 사용하세요.</p>
         {contract.bindings.map((binding, index) => {
           const target = targets.find((item) => item.nodeId === binding.target.node_id && item.path === binding.target.path);
-          const compatibleInputs = contract.inputs.filter((input) => input.type === target?.field["x-workflow-input"]?.type || (target?.field["x-workflow-input"]?.type === "number" && input.type === "integer"));
+          const compatibleInputs = contract.inputs.filter((input) => input.key === (binding.value.kind === "input" ? binding.value.key : undefined) || (target && acceptsInput(target.field, input)));
           const update = (value: typeof binding.value) => onChange({ ...contract, bindings: contract.bindings.map((item, i) => i === index ? { ...item, value } : item) });
           return <article key={`${binding.target.node_id}:${binding.target.path}`} className="mb-3 rounded-lg border bg-white p-3">
             <div className="flex items-center justify-between"><strong className="text-xs">{target?.label ?? `Missing target: ${binding.target.node_id}${binding.target.path}`}</strong><Button type="button" variant="ghost" size="icon-sm" aria-label="Remove binding" onClick={() => onChange({ ...contract, bindings: contract.bindings.filter((_, i) => i !== index) })}><Trash2 size={13} /></Button></div>
@@ -76,7 +102,7 @@ export function WorkflowInputsPanel({ open, contract, nodes, edges, definitions,
         <label className="field-label"><span>Add binding target</span><NativeSelect value="" onChange={(event) => {
           const target = targets[Number(event.target.value)];
           if (!target) return;
-          const input = contract.inputs.find((item) => item.type === target.field["x-workflow-input"]?.type);
+          const input = contract.inputs.find((item) => acceptsInput(target.field, item));
           onChange({ ...contract, bindings: [...contract.bindings, { target: { node_id: target.nodeId, path: target.path }, value: bindingValue("input", input?.key ?? "") }] });
         }}><option value="">Choose Node setting</option>{targets.map((target, index) => contract.bindings.some((binding) => binding.target.node_id === target.nodeId && binding.target.path === target.path) ? null : <option key={`${target.nodeId}:${target.path}`} value={index}>{target.label}</option>)}</NativeSelect></label>
       </section>
