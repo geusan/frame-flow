@@ -1,0 +1,145 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "video.avatar_overlay",
+  "contract_version": 1,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "아바타 화면 배치",
+    "description": "세로 영상에 아바타를 배치합니다. 상반신 구간은 쉼표로 구분한 시작-끝 초입니다. 음성은 마지막에 연결합니다.",
+    "category": "Video",
+    "icon": "render",
+    "cost_label": "$0.00",
+    "keywords": [
+      "아바타",
+      "video.avatar_overlay",
+      "avatar"
+    ]
+  },
+  "ports": {
+    "inputs": [
+      {
+        "key": "background",
+        "type": "media.video.v1",
+        "label": "배경 영상",
+        "required": true
+      },
+      {
+        "key": "avatar",
+        "type": "media.video.v1",
+        "label": "아바타 영상",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "key": "video",
+        "type": "media.video.v1",
+        "label": "합성 화면",
+        "required": true
+      }
+    ]
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "layout",
+      "x",
+      "y",
+      "diameter",
+      "upper_y",
+      "upper_segments"
+    ],
+    "properties": {
+      "layout": {
+        "type": "string",
+        "title": "기본 구도",
+        "default": "원형",
+        "enum": [
+          "원형",
+          "상반신",
+          "뉴스 프레임"
+        ],
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "enum"
+        }
+      },
+      "x": {
+        "type": "integer",
+        "title": "원형 왼쪽 (px)",
+        "default": 38,
+        "minimum": 0,
+        "maximum": 1080,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "integer"
+        }
+      },
+      "y": {
+        "type": "integer",
+        "title": "원형 위쪽 (px)",
+        "default": 1435,
+        "minimum": 0,
+        "maximum": 1920,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "integer"
+        }
+      },
+      "diameter": {
+        "type": "integer",
+        "title": "원형 지름 (px)",
+        "default": 396,
+        "minimum": 100,
+        "maximum": 1080,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "integer"
+        }
+      },
+      "upper_y": {
+        "type": "integer",
+        "title": "상반신 위쪽 (px)",
+        "default": 428,
+        "minimum": 0,
+        "maximum": 1170,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "integer"
+        }
+      },
+      "upper_segments": {
+        "type": "string",
+        "title": "상반신 구간 (예 20-32,95-101)",
+        "default": "",
+        "maxLength": 512,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "string"
+        }
+      }
+    }
+  },
+  "binding_policy": {
+    "workflow_inputs": "schema"
+  },
+  "execution": {
+    "kind": "local",
+    "executor": "video-avatar_overlay",
+    "revision": "video-avatar_overlay.v1",
+    "provider": "local",
+    "model_alias": "local.video-avatar_overlay"
+  },
+  "editor": {
+    "kind": "generic"
+  },
+  "artifact_contract": {
+    "primary_type": "Video",
+    "schema_id": "video.avatar_overlay.v1",
+    "input_roles": {
+      "media.video.v1": "video_layer"
+    },
+    "output_role": "composited_picture"
+  }
+}

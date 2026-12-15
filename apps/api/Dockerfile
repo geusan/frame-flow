@@ -4,7 +4,13 @@ ARG CODEX_CLI_VERSION=0.151.0
 ARG CLAUDE_CODE_VERSION=2.1.251
 RUN npm install -g "@openai/codex@${CODEX_CLI_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
+FROM gcc:14-bookworm AS portrait-renderer
+WORKDIR /src
+COPY apps/api/app/nodes/executors/portrait/native/ ./
+RUN g++ -std=c++17 -O3 -static-libstdc++ -static-libgcc render.cpp -o /ff-portrait
+
 FROM python:3.14-slim
+COPY --from=portrait-renderer /ff-portrait /usr/local/bin/ff-portrait
 
 ARG PIP_VERSION=26.2.1
 ARG SETUPTOOLS_VERSION=84.0.0

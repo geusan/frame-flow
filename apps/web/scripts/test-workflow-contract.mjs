@@ -92,3 +92,26 @@ assert.equal(definitions.find(d => d.type_key === 'prompt.reference_motion' && d
 assert.equal(motionBrief.data.inputPorts[0].type, 'data.reference_analysis.v1');
 assert.equal(motionBrief.data.outputPorts[0].type, 'prompt.text.v1');
 assert.ok(workflowTargets([{id:'brief', data:motionBrief.data}], definitions).some(t => t.path === '/config/start_seconds'));
+
+const avatarTemplates = latestNodeTemplates(definitions, ports);
+function avatarContract(key) {
+  const template = avatarTemplates.find(t => t.data.key === key);
+  assert.ok(template?.data.executable);
+  const definition = definitions.find(d => d.type_key === key && d.contract_version === 1);
+  assert.equal(definition.editor.kind, 'generic');
+  return template.data;
+}
+const narration = avatarContract('audio.narrate');
+const rig = avatarContract('avatar.prepare');
+const performance = avatarContract('avatar.motion');
+const renderer = avatarContract('avatar.render');
+const overlay = avatarContract('video.avatar_overlay');
+assert.equal(narration.inputPorts[0].type, 'prompt.text.v1');
+assert.equal(narration.outputPorts[0].type, performance.inputPorts[0].type);
+assert.equal(narration.config.voice_id, '5n5gqmaQi9Ewevrz7bOS');
+assert.ok(workflowTargets([{id:'speech',data:narration}], definitions).some(t => t.path === '/config/voice_id'));
+assert.deepEqual(renderer.inputPorts.map(p => p.type),[rig.outputPorts[0].type,performance.outputPorts[0].type]);
+assert.equal(overlay.inputPorts[1].type, renderer.outputPorts[0].type);
+assert.deepEqual(overlay.inputPorts.map(p => p.key), ['background', 'avatar']);
+assert.equal(overlay.outputPorts[0].type, 'media.video.v1');
+console.log('Avatar and narration contracts passed.');

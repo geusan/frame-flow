@@ -1,0 +1,159 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "audio.narrate",
+  "contract_version": 1,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "ElevenLabs · 대본 낭독",
+    "description": "대본을 읽고 글자별 발음 시각을 음성에 함께 기록합니다. 실행 시 ElevenLabs 크레딧을 사용합니다.",
+    "category": "Audio",
+    "icon": "voice",
+    "cost_label": "Provider billed",
+    "keywords": [
+      "아바타",
+      "audio.narrate",
+      "Sian"
+    ]
+  },
+  "ports": {
+    "inputs": [
+      {
+        "key": "prompt",
+        "type": "prompt.text.v1",
+        "label": "대본",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "key": "audio",
+        "type": "media.audio.v1",
+        "label": "나레이션",
+        "required": true
+      }
+    ]
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "voice_id",
+      "language_code",
+      "speed",
+      "stability",
+      "similarity_boost",
+      "style",
+      "use_speaker_boost",
+      "seed"
+    ],
+    "properties": {
+      "voice_id": {
+        "type": "string",
+        "title": "ElevenLabs Voice ID",
+        "default": "5n5gqmaQi9Ewevrz7bOS",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "string"
+        }
+      },
+      "language_code": {
+        "type": "string",
+        "title": "언어 코드",
+        "default": "ko",
+        "pattern": "^[a-z]{2}$",
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "string"
+        }
+      },
+      "speed": {
+        "type": "number",
+        "title": "속도",
+        "default": 0.9,
+        "minimum": 0.7,
+        "maximum": 1.2,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      },
+      "stability": {
+        "type": "number",
+        "title": "안정성",
+        "default": 0.65,
+        "minimum": 0,
+        "maximum": 1,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      },
+      "similarity_boost": {
+        "type": "number",
+        "title": "목소리 유사도",
+        "default": 0.8,
+        "minimum": 0,
+        "maximum": 1,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      },
+      "style": {
+        "type": "number",
+        "title": "표현 강도",
+        "default": 0.1,
+        "minimum": 0,
+        "maximum": 1,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      },
+      "use_speaker_boost": {
+        "type": "boolean",
+        "title": "목소리 강조",
+        "default": true,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "boolean"
+        }
+      },
+      "seed": {
+        "type": "integer",
+        "title": "시드",
+        "default": 51803,
+        "minimum": 0,
+        "maximum": 4294967295,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "integer"
+        }
+      }
+    }
+  },
+  "binding_policy": {
+    "workflow_inputs": "schema"
+  },
+  "execution": {
+    "kind": "provider",
+    "executor": "audio-narrate",
+    "revision": "audio-narrate.v1",
+    "provider": "elevenlabs",
+    "model_alias": "elevenlabs.audio.narration"
+  },
+  "editor": {
+    "kind": "generic"
+  },
+  "artifact_contract": {
+    "primary_type": "Audio",
+    "schema_id": "audio.narration.v1",
+    "input_roles": {
+      "prompt.text.v1": "prompt"
+    },
+    "output_role": "narration"
+  }
+}

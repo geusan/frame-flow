@@ -26,7 +26,10 @@ def test_fixture_loads_once_and_does_not_overwrite_database(client):
         db.refresh(row)
         assert not row.enabled and row.pricing == {"operator": "edited"}
         assert db.scalar(select(func.count()).select_from(ModelCatalogRecord)) == initial
-        assert db.scalar(select(func.count()).select_from(ModelCatalogSeedRecord)) == 1
+        assert set(db.scalars(select(ModelCatalogSeedRecord.key))) == {"initial-models.v1", "timed-narration.v1"}
+        narration = db.get(ModelCatalogRecord, "elevenlabs.audio.narration")
+        assert narration.exact_model_id == "eleven_multilingual_v2"
+        assert narration.provider_key == "elevenlabs"
 
 
 def test_new_database_model_is_usable_without_restart_or_fixture_edit(client, monkeypatch):

@@ -26,6 +26,12 @@ def ensure_model_catalog(db) -> None:
             raise ValueError("Unsupported model catalog fixture")
         for row in fixture["models"]:
             db.execute(_insert(db, ModelCatalogRecord).values(**row).on_conflict_do_nothing())
+    # Existing deployments already consumed the initial seed. Leave operator settings intact.
+    extra = _insert(db, ModelCatalogSeedRecord).values(key="timed-narration.v1").on_conflict_do_nothing().returning(ModelCatalogSeedRecord.key)
+    if db.execute(extra).scalar_one_or_none() is not None:
+        fixture = json.loads((Path(__file__).parent / "fixtures" / "models.v1.json").read_text())
+        row = next(item for item in fixture["models"] if item["logical_alias"] == "elevenlabs.audio.narration")
+        db.execute(_insert(db, ModelCatalogRecord).values(**row).on_conflict_do_nothing())
     db.commit()
 
 

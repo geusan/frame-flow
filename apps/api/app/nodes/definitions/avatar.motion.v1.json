@@ -1,0 +1,151 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "avatar.motion",
+  "contract_version": 1,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "아바타 발화 모션",
+    "description": "음량과 발음 시각으로 입술, 시선, 눈 깜빡임, 고개와 어깨 동작을 계산합니다. 구간은 초 단위로 입력하세요.",
+    "category": "Audio",
+    "icon": "motion",
+    "cost_label": "$0.00",
+    "keywords": [
+      "아바타",
+      "avatar.motion",
+      "avatar"
+    ]
+  },
+  "ports": {
+    "inputs": [
+      {
+        "key": "audio",
+        "type": "media.audio.v1",
+        "label": "나레이션",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "key": "motion",
+        "type": "data.avatar_performance.v1",
+        "label": "표정과 동작",
+        "required": true
+      }
+    ]
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mouth",
+      "expression",
+      "head",
+      "shoulders",
+      "blinks_per_minute",
+      "mood",
+      "listen_segments"
+    ],
+    "properties": {
+      "mouth": {
+        "type": "number",
+        "title": "입 움직임",
+        "default": 0.9,
+        "minimum": 0,
+        "maximum": 1.1,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      },
+      "expression": {
+        "type": "number",
+        "title": "표정 강도",
+        "default": 0.8,
+        "minimum": 0,
+        "maximum": 1,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      },
+      "head": {
+        "type": "number",
+        "title": "고개 움직임",
+        "default": 0.75,
+        "minimum": 0,
+        "maximum": 1,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      },
+      "shoulders": {
+        "type": "number",
+        "title": "어깨 움직임",
+        "default": 0.75,
+        "minimum": 0,
+        "maximum": 1,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      },
+      "blinks_per_minute": {
+        "type": "integer",
+        "title": "분당 눈 깜빡임",
+        "default": 15,
+        "minimum": 0,
+        "maximum": 30,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "integer"
+        }
+      },
+      "mood": {
+        "type": "string",
+        "title": "표정",
+        "default": "차분함",
+        "enum": [
+          "차분함",
+          "집중",
+          "미소"
+        ],
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "enum"
+        }
+      },
+      "listen_segments": {
+        "type": "string",
+        "title": "경청 구간 (예 14.93-20.53,80-83)",
+        "default": "",
+        "maxLength": 512,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "string"
+        }
+      }
+    }
+  },
+  "binding_policy": {
+    "workflow_inputs": "schema"
+  },
+  "execution": {
+    "kind": "local",
+    "executor": "avatar-motion",
+    "revision": "avatar-motion.v1",
+    "provider": "local",
+    "model_alias": "local.avatar-motion"
+  },
+  "editor": {
+    "kind": "generic"
+  },
+  "artifact_contract": {
+    "primary_type": "AvatarPerformance",
+    "schema_id": "data.avatar_performance.v1",
+    "input_roles": {
+      "media.audio.v1": "audio"
+    },
+    "output_role": "speech_performance"
+  }
+}

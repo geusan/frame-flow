@@ -16,6 +16,7 @@
       "prompt.input"
     ],
     "provider": [
+      "audio.narrate",
       "agent.execute",
       "character.auto_rig",
       "character.generate",
@@ -37,6 +38,10 @@
       "audio.voice_convert"
     ],
     "local": [
+      "avatar.prepare",
+      "avatar.motion",
+      "avatar.render",
+      "video.avatar_overlay",
       "prompt.extract_section",
       "prompt.combine",
       "prompt.reference_motion",

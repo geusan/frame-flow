@@ -1,0 +1,84 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "avatar.render",
+  "contract_version": 1,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "아바타 렌더",
+    "description": "고정 배경 위에서 이마와 헤어라인이 함께 움직이는 무음 상반신 영상을 만듭니다.",
+    "category": "Video",
+    "icon": "render",
+    "cost_label": "$0.00",
+    "keywords": [
+      "아바타",
+      "avatar.render",
+      "avatar"
+    ]
+  },
+  "ports": {
+    "inputs": [
+      {
+        "key": "rig",
+        "type": "data.avatar_rig.v1",
+        "label": "얼굴과 상체",
+        "required": true
+      },
+      {
+        "key": "motion",
+        "type": "data.avatar_performance.v1",
+        "label": "표정과 동작",
+        "required": true
+      }
+    ],
+    "outputs": [
+      {
+        "key": "video",
+        "type": "media.video.v1",
+        "label": "무음 상반신",
+        "required": true
+      }
+    ]
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "hair_motion"
+    ],
+    "properties": {
+      "hair_motion": {
+        "type": "number",
+        "title": "잔머리 움직임",
+        "default": 0.65,
+        "minimum": 0,
+        "maximum": 1,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      }
+    }
+  },
+  "binding_policy": {
+    "workflow_inputs": "schema"
+  },
+  "execution": {
+    "kind": "local",
+    "executor": "avatar-render",
+    "revision": "avatar-render.v1",
+    "provider": "local",
+    "model_alias": "local.avatar-render"
+  },
+  "editor": {
+    "kind": "generic"
+  },
+  "artifact_contract": {
+    "primary_type": "Video",
+    "schema_id": "video.avatar.v1",
+    "input_roles": {
+      "data.avatar_rig.v1": "rig",
+      "data.avatar_performance.v1": "motion"
+    },
+    "output_role": "animated_portrait"
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "avatar.prepare",
+  "contract_version": 1,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "아바타 준비",
+    "description": "한 사람의 얼굴과 배경을 분리하고 3D 얼굴 기준점을 맞춥니다. 왼쪽을 살짝 향한 상반신 사진용입니다.",
+    "category": "Image",
+    "icon": "image",
+    "cost_label": "$0.00",
+    "keywords": [
+      "아바타",
+      "avatar.prepare",
+      "avatar"
+    ]
+  },
+  "ports": {
+    "inputs": [
+      {
+        "key": "portrait",
+        "type": "media.image.v1",
+        "label": "원본 아바타",
+        "required": true
+      },
+      {
+        "key": "mouth",
+        "type": "media.image.v1",
+        "label": "같은 구도의 열린 입",
+        "required": true
+      },
+      {
+        "key": "matte",
+        "type": "media.image.v1",
+        "label": "정밀 마스크 (선택)",
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "key": "rig",
+        "type": "data.avatar_rig.v1",
+        "label": "얼굴과 상체",
+        "required": true
+      },
+      {
+        "key": "preview",
+        "type": "media.image.v1",
+        "label": "인물 미리보기",
+        "required": true
+      }
+    ]
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "edge_softness"
+    ],
+    "properties": {
+      "edge_softness": {
+        "type": "number",
+        "title": "경계 부드러움 (px)",
+        "default": 0.75,
+        "minimum": 0,
+        "maximum": 4,
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "number"
+        }
+      }
+    }
+  },
+  "binding_policy": {
+    "workflow_inputs": "schema"
+  },
+  "execution": {
+    "kind": "local",
+    "executor": "avatar-prepare",
+    "revision": "avatar-prepare.v1",
+    "provider": "local",
+    "model_alias": "local.avatar-prepare"
+  },
+  "editor": {
+    "kind": "generic"
+  },
+  "artifact_contract": {
+    "primary_type": "AvatarRig",
+    "schema_id": "data.avatar_rig.v1",
+    "input_roles": {
+      "media.image.v1": "portrait_reference"
+    },
+    "output_role": "portrait_rig"
+  }
+}

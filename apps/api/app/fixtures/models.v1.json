@@ -760,6 +760,17 @@
       "pricing": {}
     },
     {
+      "logical_alias": "elevenlabs.audio.narration",
+      "exact_model_id": "eleven_multilingual_v2",
+      "provider_key": "elevenlabs",
+      "modality": "audio",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 56,
+      "properties": {},
+      "pricing": {}
+    },
+    {
       "logical_alias": "elevenlabs.audio.voice_change",
       "exact_model_id": "eleven_multilingual_sts_v2",
       "provider_key": "elevenlabs",
