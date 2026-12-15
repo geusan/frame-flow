@@ -4,7 +4,7 @@ import { migrateStoredGraph } from "../src/features/nodes/legacy-canvas-loader.t
 import { latestNodeTemplates } from "../src/features/nodes/contracts.ts";
 import { inputEdges, inputSlots, stepInputError, validateGraph, stepBusy } from "../src/lib/canvas-model.ts";
 import { canApplyExperiment } from "../src/features/nodes/experiment-restore.ts";
-import { acceptsInput, configError, displayNumber, displayValue, fieldError, formatDuration, inactiveReason, inputThumbnail, numericValue, videoUsage } from "../src/features/nodes/inspector-values.ts";
+import { acceptsInput, characterCount, configError, displayNumber, displayValue, fieldError, formatDuration, inactiveReason, inputBindingLabel, inputThumbnail, isCanvasPromptField, numericValue, videoUsage } from "../src/features/nodes/inspector-values.ts";
 
 const base = new URL("../../api/app/nodes/", import.meta.url);
 const definitions = readdirSync(new URL("definitions/", base)).filter(name => name.endsWith(".json"))
@@ -77,6 +77,19 @@ for (const [key, value] of Object.entries(captions.data.config)) {
 const combine = make("prompt.combine", "join");
 const fixed = make("prompt.input", "one", { configText: "fixed" });
 const variable = make("prompt.input", "two", { configText: "variable" });
+const promptDefinition = definitionFor(fixed.data);
+assert.ok(isCanvasPromptField(promptDefinition, "text"));
+assert.ok(!isCanvasPromptField(definitions.find(d => d.type_key === "generation.brief"), "text"));
+assert.ok(!isCanvasPromptField(definitionFor(combine.data), "separator"));
+const textField = promptDefinition.config_schema.properties.text;
+assert.equal(characterCount("가🎬\n", textField.maxLength), "3 / 32,000자");
+const script = { key: "script", type: "prompt", default: "첫 줄\n긴 대본".repeat(200) };
+assert.ok(acceptsInput(textField, script));
+assert.equal(inputBindingLabel("text", script, script.default), "실행 기본값이 본문과 같음 · script");
+assert.equal(inputBindingLabel("text", script, ""), "실행 기본값이 본문과 다름 · script");
+assert.equal(inputBindingLabel("text", { ...script, default: undefined }, ""), "실행 기본값 없음 · script");
+assert.equal(inputBindingLabel("text", { key: "script", required: true }, "내용"), "실행 시 필수 · script");
+assert.equal(inputBindingLabel("duration_seconds", { key: "length", default: 3 }), "실행 기본값 3 초 · length");
 const nodes = [combine, fixed, variable];
 const edge = (source, targetHandle) => ({ source, target: combine.id, targetHandle });
 for (const handle of ["fixed", "input-fixed", "input-Prompt-0"]) {

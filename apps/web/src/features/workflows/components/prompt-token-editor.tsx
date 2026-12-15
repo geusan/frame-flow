@@ -109,7 +109,10 @@ export function PromptTokenEditor({ nodeId, value, images, onCommit, onSpaceHold
     editorProps: {
       // React Flow checks `.nokey` on ancestors, which also covers events whose
       // target is a paragraph nested inside the contenteditable element.
-      attributes: { class: "prompt-tiptap-prosemirror nodrag nopan nowheel nokey" },
+      attributes: {
+        class: "prompt-tiptap-prosemirror nodrag nopan nowheel nokey max-h-80 overflow-y-auto overscroll-contain",
+        "aria-label": "프롬프트 본문",
+      },
       handleKeyDown: (view, event) => {
         event.stopPropagation();
         if (event.code !== "Space" || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return false;

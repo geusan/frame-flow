@@ -1,4 +1,4 @@
-import type { NodeDefinitionRecord } from "@/lib/api";
+import type { NodeDefinitionRecord, WorkflowInputDefinition } from "@/lib/api";
 import type { StudioFlowNode } from "@/lib/canvas-model";
 import type { PortType } from "@/lib/types";
 
@@ -75,6 +75,26 @@ export function displayValue(key: string, value: unknown) {
   return [displayNumber(key, value), unitFor(key)].filter(Boolean).join(" ");
 }
 
+export function isCanvasPromptField(definition: NodeDefinitionRecord, name: string) {
+  return definition.execution.kind === "source" && name === "text" &&
+    definition.config_schema.properties[name]?.type === "string" &&
+    definition.ports.outputs.some((port) => port.type === "prompt.text.v1");
+}
+
+export function characterCount(text: string, limit?: number) {
+  const count = grouped.format(Array.from(text).length);
+  return limit === undefined ? `${count}자` : `${count} / ${grouped.format(limit)}자`;
+}
+
+export function inputBindingLabel(name: string, input: WorkflowInputDefinition, canvasPrompt?: string) {
+  if (input.required) return `실행 시 필수 · ${input.key}`;
+  if (canvasPrompt !== undefined) {
+    if (input.default == null) return `실행 기본값 없음 · ${input.key}`;
+    return `실행 기본값이 본문과 ${input.default === canvasPrompt ? "같음" : "다름"} · ${input.key}`;
+  }
+  return `실행 기본값 ${displayValue(name, input.default)} · ${input.key}`;
+}
+
 export function fieldError(field: FieldSchema, value: unknown, required: boolean) {
   if (value == null) return required ? "값을 입력하세요." : undefined;
   if (field.enum && !field.enum.some((option) => option === value)) return "허용된 선택지를 확인하세요.";
@@ -131,7 +151,7 @@ export function videoUsage(durations: (number | undefined)[], limit: number) {
   return durations.length;
 }
 
-export function acceptsInput(field: FieldSchema, input: import("@/lib/api").WorkflowInputDefinition) {
+export function acceptsInput(field: FieldSchema, input: WorkflowInputDefinition) {
   const policy = field["x-workflow-input"];
   if (!policy?.enabled || (policy.type !== input.type && !(policy.type === "number" && input.type === "integer"))) return false;
   if (field.enum && input.options?.some((option) => !field.enum?.includes(option))) return false;

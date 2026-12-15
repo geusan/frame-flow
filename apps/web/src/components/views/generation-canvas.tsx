@@ -610,8 +610,10 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     const handleTrackpadScroll = (event: WheelEvent) => {
       // macOS reports a real trackpad pinch as ctrl+wheel, while Command+wheel
       // uses React Flow's Meta zoom activation key. Leave both zoom gestures to
-      // React Flow and consume every ordinary two-finger scroll as pan.
+      // React Flow and let scrollable card editors handle their own content.
       if (event.ctrlKey || event.metaKey) return;
+      const editor = event.target instanceof Element ? event.target.closest(".nowheel[contenteditable=true]") : null;
+      if (editor && editor.scrollHeight > editor.clientHeight) return;
       event.preventDefault();
       event.stopPropagation();
       const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? stage.clientHeight : 1;

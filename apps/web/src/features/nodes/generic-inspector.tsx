@@ -2,7 +2,7 @@ import { useContext, type ReactNode } from "react";
 import type { NodeDefinitionRecord } from "@/lib/api";
 import { NativeSelect } from "@/components/ui/native-select";
 import { FieldShell, InspectorContext, NumberField, StringField } from "./inspector-field";
-import { displayNumber, displayValue, fieldError, inactiveReason, unitFor } from "./inspector-values";
+import { characterCount, displayNumber, displayValue, fieldError, inactiveReason, isCanvasPromptField, unitFor } from "./inspector-values";
 import { TrackFields } from "./track-fields";
 
 type Options = {
@@ -63,9 +63,14 @@ export function GenericNodeInspector({ definition, value, onChange, model, hidde
     const reason = reasons?.[key] ?? inactiveReason(key, value, model ?? String(value.model_alias ?? ""));
     const fixed = field.enum?.length === 1 || technical.test(key);
     const bound = context?.contract?.bindings.some(({ target }) => target.path === `/config/${key}` && target.node_id === context.nodeId);
+    const canvasPrompt = isCanvasPromptField(definition, key) ? String(current ?? "") : undefined;
     let control = controls?.[key];
     if (!control && !reason) {
-      if (fixed && !error) control = <output>{displayValue(key, current)} · {technical.test(key) ? "기술 정보" : "고정"}</output>;
+      if (canvasPrompt !== undefined) control = <div className="flex flex-wrap justify-between gap-x-2">
+        <small>캔버스 카드에서 편집</small>
+        <small>{characterCount(canvasPrompt, field.maxLength)}</small>
+      </div>;
+      else if (fixed && !error) control = <output>{displayValue(key, current)} · {technical.test(key) ? "기술 정보" : "고정"}</output>;
       else if (field.enum?.length) {
         control = <NativeSelect aria-label={label} value={String(current ?? "")}
           onChange={(event) => update(field.enum?.find((option) => String(option) === event.target.value))}>
@@ -83,7 +88,7 @@ export function GenericNodeInspector({ definition, value, onChange, model, hidde
       } else if (!error && tracks.test(key)) control = <TrackFields name={key} value={current} update={update} />;
       else control = <output>{displayValue(key, current)} · 상세 창의 Raw data에서 확인</output>;
     }
-    const item = <FieldShell key={key} field={field} label={label} name={key} reason={reason} error={error}>{control}</FieldShell>;
+    const item = <FieldShell key={key} field={field} label={label} name={key} reason={reason} error={error} canvasPrompt={canvasPrompt}>{control}</FieldShell>;
     if (reason) {
       if (bound || error) main.push(item);
       else inactive.push(item);

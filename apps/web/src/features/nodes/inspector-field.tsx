@@ -5,7 +5,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { WorkflowDraftContract } from "@/lib/api";
-import { acceptsInput, displayNumber, displayValue, fieldError, formatDuration, numericValue, unitFor, type FieldSchema } from "./inspector-values";
+import { acceptsInput, characterCount, displayNumber, displayValue, fieldError, formatDuration, inputBindingLabel, numericValue, unitFor, type FieldSchema } from "./inspector-values";
 
 export const InspectorContext = createContext<{
   nodeId: string;
@@ -20,8 +20,8 @@ export function useFieldBinding(name: string) {
   return context?.contract?.bindings.find(({ target }) => target.node_id === context.nodeId && target.path === `/config/${name}`)?.value;
 }
 
-export function FieldShell({ name, field, children, label, reason, error }: {
-  name: string; field: FieldSchema; children?: ReactNode; label?: string; reason?: string; error?: string;
+export function FieldShell({ name, field, children, label, reason, error, canvasPrompt }: {
+  name: string; field: FieldSchema; children?: ReactNode; label?: string; reason?: string; error?: string; canvasPrompt?: string;
 }) {
   const context = useContext(InspectorContext);
   const binding = useFieldBinding(name);
@@ -44,7 +44,7 @@ export function FieldShell({ name, field, children, label, reason, error }: {
     {error && <small role="alert">{error}</small>}
     {binding && <button className="field-binding" type="button" onClick={context?.manage}>
       <Link2 size={12} /><span>{binding.kind === "template" ? `템플릿 · ${binding.input_keys.join(", ") || "키 없음"}`
-        : input ? `${input.required ? "실행 시 필수" : `실행 기본값 ${displayValue(name, input.default)}`} · ${input.key}` : "입력 연결 확인"}</span>관리
+        : input ? inputBindingLabel(name, input, canvasPrompt) : "입력 연결 확인"}</span>관리
     </button>}
     {!reason && field.description && <small>{field.description}</small>}
   </div>;
@@ -141,7 +141,7 @@ export function StringField({ name, field, value, onChange, label, model }: {
       {(name === "voice_name" ? ["Kore", "Aoede", "Charon", "Puck"] : [...(name === "source_language" ? ["auto"] : []), "ko-KR", "en-US", "ja-JP", "zh-CN", "es-ES"]).map((item) => <option key={item} value={item} />)}
     </datalist>}
     {name === "separator" && <small className="separator-sample">{`첫 문장${raw}두 번째 문장`}</small>}
-    {multiline && field.maxLength && <small>{Array.from(raw).length.toLocaleString("ko-KR")} / {field.maxLength.toLocaleString("ko-KR")}자</small>}
+    {multiline && field.maxLength && <small>{characterCount(raw, field.maxLength)}</small>}
     {error && <small role="alert" id={id}>{error}</small>}
   </>;
 }
