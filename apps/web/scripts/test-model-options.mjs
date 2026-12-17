@@ -28,6 +28,7 @@ for (const [key, version, prefix, expected] of [
   ['agent.execute', 1, 'chatgpt.local.', textVersions],
   ['image.generate', 1, 'openai.image.', imageVersions],
   ['character.generate', 2, 'openai.image.', imageVersions],
+  ['character.generate', 3, 'openai.image.', imageVersions],
 ]) {
   const definition = definitions.find(item => item.type_key === key && item.contract_version === version);
   assert.ok(definition, `${key}@${version}`);

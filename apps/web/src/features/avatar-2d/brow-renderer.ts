@@ -1,22 +1,65 @@
-import {browCurve,freshBrowDetail,type BrowDetail} from './brow-detail';
-import {RIG_HEAD_IMAGE} from './avatar-artwork';
-import {FACE_CROP,type FacePoints} from './face-rig';
-const root='/avatars/cat-2d-v1/brows-v1';
-export class BrowRenderer{
- private sprite:HTMLImageElement|null=null;private pending:Promise<void>|null=null;private centers:number[]=[];private hair:HTMLCanvasElement|null=null;
- load(){return this.pending??=Promise.all([`${root}/brow.png`,RIG_HEAD_IMAGE].map(async file=>{const im=new Image();im.src=file;await im.decode();return im;})).then(([sprite,clean])=>{
-  this.sprite=sprite;
-  const c=document.createElement('canvas');c.width=1254;c.height=1254;const ctx=c.getContext('2d')!;ctx.drawImage(sprite,0,0);const data=ctx.getImageData(0,0,1254,1254).data;
-  for(let n=0;n<32;n++){const x=Math.round(161+(n+.5)*931/32);let total=0,ySum=0;for(let y=551;y<691;y++){const a=data[(y*1254+x)*4+3];total+=a;ySum+=y*a;}this.centers.push(total?ySum/total:620);}
-  const h=document.createElement('canvas');h.width=360;h.height=290;const hc=h.getContext('2d')!;hc.drawImage(clean,420,145,180,145,0,0,360,290);const pixels=hc.getImageData(0,0,360,290);
-  for(let y=0;y<290;y++)for(let x=0;x<360;x++){const i=(y*360+x)*4,shade=Math.max(pixels.data[i],pixels.data[i+1],pixels.data[i+2]);pixels.data[i+3]=y<72?Math.round(Math.max(0,Math.min(1,(115-shade)/40))*255):0;}hc.putImageData(pixels,0,0);this.hair=h;
- }).catch(e=>{this.pending=null;throw e;});}
- draw(ctx:CanvasRenderingContext2D,points:FacePoints,thickness=1,detail:BrowDetail=freshBrowDetail(),neutral:FacePoints=points){if(!this.sprite)return;
-  for(const side of ['left','right'] as const){const a=points[`${side}BrowInner`],b=points[`${side}BrowOuter`];
-   const at=(t:number)=>browCurve(points,neutral,side,detail,t);
-   const width=Math.hypot(b[0]-a[0],b[1]-a[1]),sy=width/931*thickness;
-   for(let n=0;n<32;n++){const p=at(n/32),q=at((n+1)/32),angle=Math.atan2(q[1]-p[1],q[0]-p[0]),len=Math.hypot(q[0]-p[0],q[1]-p[1]);ctx.save();ctx.translate((p[0]-FACE_CROP.x)*2,(p[1]-FACE_CROP.y)*2);ctx.rotate(angle);if(side==='right')ctx.scale(1,-1);ctx.drawImage(this.sprite,161+n*931/32,551,931/32,140,0,(551-this.centers[n])*sy*2,len*2+.25,140*sy*2);ctx.restore();}
+import { browSpline } from "./brow-detail";
+import { RIG_HEAD_IMAGE } from "./avatar-artwork";
+import { FACE_CROP, type FacePoint } from "./face-rig";
+import { loadFaceParts, PARTS } from "./face-parts";
+import type { EyePair } from "./eye-fit";
+
+// Sample the painted brow's coverage and ink once. Drawing adjacent
+// antialiased strips individually left translucent cuts at every handle.
+function readBrow(image: HTMLImageElement) {
+  const [x,y,w,h] = PARTS.brow;
+  const canvas = document.createElement("canvas");
+  canvas.width=w; canvas.height=h;
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(image,x,y,w,h,0,0,w,h);
+  const { data } = ctx.getImageData(0,0,w,h);
+  const halfWidth = Array.from({length:9},(_,i)=>{
+    if (i===0 || i===8) return 0;
+    const col = Math.round((w-1)*i/8);
+    let coverage=0;
+    for (let row=0;row<h;row++) coverage+=data[4*(row*w+col)+3]/255;
+    return coverage*.136/2;
+  });
+  const sample = 4*((620-y)*w+149-x);
+  return { halfWidth, color: "rgb("+data.slice(sample,sample+3).join(",")+")" };
+}
+
+export class BrowRenderer {
+  private ink?: ReturnType<typeof readBrow>;
+  private hair?: HTMLCanvasElement;
+
+  async load() {
+    if (this.ink) return;
+    const clean = new Image();
+    clean.src = RIG_HEAD_IMAGE;
+    const [sprite] = await Promise.all([loadFaceParts(),clean.decode()]);
+    const h = document.createElement("canvas");
+    h.width=360; h.height=290;
+    const hc=h.getContext("2d")!;
+    hc.drawImage(clean,420,145,180,145,0,0,360,290);
+    const pixels=hc.getImageData(0,0,360,290);
+    for(let y=0;y<290;y++) for(let x=0;x<360;x++) {
+      const i=(y*360+x)*4,shade=Math.max(pixels.data[i],pixels.data[i+1],pixels.data[i+2]);
+      pixels.data[i+3]=y<72?Math.round(Math.max(0,Math.min(1,(115-shade)/40))*255):0;
+    }
+    hc.putImageData(pixels,0,0);
+    this.hair=h;
+    this.ink=readBrow(sprite);
   }
-  if(this.hair)ctx.drawImage(this.hair,0,0);
- }
+
+  draw(ctx:CanvasRenderingContext2D,eyes:EyePair,thickness:number,includeHair:boolean) {
+    const ink = this.ink;
+    if (!ink) return;
+    ctx.save();
+    ctx.scale(2,2);
+    ctx.translate(-FACE_CROP.x,-FACE_CROP.y);
+    ctx.fillStyle=ink.color;
+    for (const side of ["left","right"] as const) {
+      const edge=(sign:number)=>eyes[side].brow.map(([x,y],i):FacePoint=>
+        [x,y+sign*ink.halfWidth[i]*thickness]);
+      ctx.fill(new Path2D(browSpline(edge(-1))+browSpline(edge(1).reverse(),false)+"Z"));
+    }
+    ctx.restore();
+    if (includeHair && this.hair) ctx.drawImage(this.hair,0,0);
+  }
 }

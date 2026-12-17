@@ -1,0 +1,155 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "character.generate",
+  "contract_version": 3,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "Avatar reference set",
+    "description": "기준 이미지와 프롬프트로 같은 인물의 전신, 정면, 좌우 사선과 측면, 뒷모습, 미소를 생성",
+    "category": "Image",
+    "icon": "character",
+    "keywords": [
+      "character",
+      "avatar",
+      "studio",
+      "캐릭터",
+      "아바타",
+      "기본 8컷"
+    ]
+  },
+  "ports": {
+    "inputs": [
+      {
+        "key": "prompt",
+        "type": "prompt.text.v1",
+        "label": "Prompt"
+      },
+      {
+        "key": "images",
+        "type": "media.image.v1",
+        "label": "Images",
+        "multiple": true
+      }
+    ],
+    "outputs": [
+      {
+        "key": "character",
+        "type": "artifact.character.v1",
+        "label": "Character"
+      }
+    ]
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "resolution",
+      "aspect_ratio",
+      "character_name",
+      "shot_count",
+      "shot_style",
+      "quality"
+    ],
+    "properties": {
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "1080p",
+          "2K",
+          "4K"
+        ],
+        "default": "2K",
+        "title": "Resolution"
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "9:16",
+          "16:9",
+          "1:1",
+          "4:5"
+        ],
+        "default": "9:16",
+        "title": "Aspect ratio",
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "enum"
+        }
+      },
+      "character_name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160,
+        "default": "New character",
+        "title": "Character name",
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "string"
+        }
+      },
+      "shot_count": {
+        "type": "integer",
+        "enum": [
+          4,
+          6,
+          8
+        ],
+        "default": 8,
+        "title": "Generated views",
+        "x-workflow-input": {
+          "enabled": true,
+          "type": "integer"
+        }
+      },
+      "seed": {
+        "type": "integer",
+        "minimum": 0,
+        "title": "Seed (Google)"
+      },
+      "quality": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "default": "high",
+        "title": "Quality (OpenAI)"
+      },
+      "shot_style": {
+        "type": "string",
+        "enum": [
+          "avatar"
+        ],
+        "default": "avatar",
+        "title": "Shot plan",
+        "description": "Keep the reference medium. Use a neutral studio background and the generated front view as the identity anchor for the other views."
+      }
+    }
+  },
+  "binding_policy": {
+    "workflow_inputs": "schema"
+  },
+  "execution": {
+    "kind": "provider",
+    "executor": "character-generation",
+    "revision": "character-avatar.v3",
+    "provider": "multi",
+    "model_alias": "google.image.fast",
+    "model_families": [
+      "google.image.",
+      "openai.image."
+    ]
+  },
+  "editor": {
+    "kind": "generic"
+  },
+  "artifact_contract": {
+    "primary_type": "Character",
+    "schema_id": "character.v1",
+    "input_roles": {
+      "media.image.v1": "reference_image"
+    },
+    "output_role": "generated_character"
+  }
+}

@@ -1,182 +1,115 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, CircleCheck, ContactRound, Dna, Images, Maximize2, PanelRightClose, Play, RefreshCw, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ContactRound, Images, SearchX } from "lucide-react";
 import Image from "next/image";
+import { CharacterCreator } from "@/components/characters/character-creator";
 
-import { CharacterViewGallery, characterRoleLabel } from "@/components/characters/character-view-gallery";
+import { CharacterDetail } from "@/components/characters/character-detail";
+import { characterGroups, coverView, identityName, lookName, supportingViews, trainingLabels, viewLabel } from "@/components/characters/library-model";
 import { SearchField } from "@/components/shared/search-field";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { frameflowApi, type CharacterLoraTrainingState, type CharacterRecord } from "@/lib/api";
+import { NativeSelect } from "@/components/ui/native-select";
+import { frameflowApi, type CharacterRecord, type CharacterLibrarySettings } from "@/lib/api";
 
-function CharacterDetail({ character, onClose, onRefresh }: { character: CharacterRecord; onClose: () => void; onRefresh: () => Promise<void> }) {
-  const savedLora = character.lora ?? { status: "UNTRAINED" as const, trigger_word: "", base_model: "fal-ai/flux-2" };
-  const [lora, setLora] = useState<CharacterLoraTrainingState>({
-    character_id: character.id,
-    status: savedLora.status,
-    trigger_word: savedLora.trigger_word,
-    training_artifact_id: savedLora.training_artifact_id,
-    lora_artifact_id: savedLora.artifact_id,
-    weights_url: savedLora.weights_url,
-    base_model: savedLora.base_model,
-    error: savedLora.error,
-  });
-  const [triggerWord, setTriggerWord] = useState(savedLora.trigger_word || `char_${character.id.slice(-8)}`);
-  const [steps, setSteps] = useState(1000);
-  const [submitting, setSubmitting] = useState(false);
-  const [trainingError, setTrainingError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!["IN_QUEUE", "IN_PROGRESS"].includes(lora.status)) return;
-    let active = true;
-    const poll = async () => {
-      try {
-        const next = await frameflowApi.getCharacterLoraTraining(character.id);
-        if (!active) return;
-        setLora(next);
-        if (["READY", "FAILED", "CANCELLED"].includes(next.status)) await onRefresh();
-      } catch (error) {
-        if (active) setTrainingError(error instanceof Error ? error.message : "LoRA training status failed");
-      }
-    };
-    const timer = window.setInterval(() => { void poll(); }, 4000);
-    void poll();
-    return () => { active = false; window.clearInterval(timer); };
-  }, [character.id, lora.status, onRefresh]);
-
-  const startTraining = async () => {
-    setSubmitting(true);
-    setTrainingError(null);
-    try {
-      const next = await frameflowApi.startCharacterLoraTraining(character.id, { trigger_word: triggerWord, steps });
-      setLora(next);
-      await onRefresh();
-    } catch (error) {
-      setTrainingError(error instanceof Error ? error.message : "LoRA training submission failed");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-    <DialogContent className="node-detail-dialog has-media has-output character-library-detail-dialog" overlayClassName="node-detail-backdrop">
-      <DialogDescription className="sr-only">View every generated identity image and the saved metadata for {character.name}.</DialogDescription>
-      <section className="node-detail-media character-output">
-        <header>
-          <span><small>character output</small><DialogTitle asChild><strong title={character.name}>{character.name}</strong></DialogTitle></span>
-          <b>{character.image_count} views</b>
-        </header>
-        <div className="node-detail-character-stage">
-          {character.images.length
-            ? <CharacterViewGallery character={character} />
-            : <div className="node-detail-character-fallback"><span>Character view manifest is unavailable.</span></div>}
-        </div>
-      </section>
-
-      <aside className="node-inspector character-detail-inspector">
-        <div className="inspector-heading">
-          <div><span className="subtle-label">Character inspector</span><strong title={character.name}>{character.name}</strong></div>
-          <DialogClose asChild><Button variant="ghost" size="icon-sm" className="size-[25px] min-h-[25px]" type="button" aria-label="Close character details"><PanelRightClose size={16} /></Button></DialogClose>
-        </div>
-        <div className="inspector-status"><span className="character-detail-ready"><CircleCheck size={14} /> Ready</span><span>Character</span></div>
-        <div className="inspector-tabs"><span className="active">Details</span></div>
-        <div className="inspector-content character-detail-content">
-          <section className="character-detail-summary">
-            <span><Sparkles size={13} /> Reusable identity bundle</span>
-            <p>{character.synopsis || "No synopsis recorded for this character."}</p>
-          </section>
-          <div className="character-detail-meta">
-            <span><small>Generated views</small><strong>{character.image_count}</strong></span>
-            <span><small>Created</small><strong>{new Date(character.created_at).toLocaleString("ko-KR")}</strong></span>
-            <span><small>Model alias</small><strong>{character.model_alias || "Generated"}</strong></span>
-            <span><small>Exact model</small><strong title={character.exact_model_id}>{character.exact_model_id || "—"}</strong></span>
-          </div>
-          <section className="character-lora-section" data-status={lora.status.toLowerCase()}>
-            <div className="character-lora-head"><span><Dna size={14} /> Character LoRA</span><b>{lora.status.replaceAll("_", " ")}</b></div>
-            {lora.status === "READY" ? <>
-              <p>FLUX.2 LoRA 학습이 완료되었습니다. LoRA Image Generator에 Character를 연결하면 자동으로 적용됩니다.</p>
-              <label className="field-label"><span>Trigger word</span><input value={lora.trigger_word} readOnly /></label>
-              <label className="field-label"><span>Weights URL</span><input value={lora.weights_url ?? ""} readOnly /></label>
-            </> : ["IN_QUEUE", "IN_PROGRESS"].includes(lora.status) ? <div className="character-lora-progress"><RefreshCw className="spin" size={17} /><span><strong>Training on fal.ai…</strong><small>{lora.status === "IN_QUEUE" ? "Waiting in the trainer queue" : "FLUX.2 LoRA weights are being optimized"}</small></span></div> : <>
-              <p>검수된 Character 이미지 묶음을 FLUX.2 [dev] subject LoRA로 학습합니다.</p>
-              {character.image_count < 10 && <div className="character-lora-warning"><AlertCircle size={13} /> fal은 10장 이상을 권장합니다. 현재 생성 뷰는 {character.image_count}장입니다.</div>}
-              <div className="generator-setting-grid character-lora-fields">
-                <label><span>Trigger word</span><input value={triggerWord} onChange={(event) => setTriggerWord(event.target.value.replace(/[^A-Za-z0-9_-]/g, ""))} /></label>
-                <label><span>Training steps</span><select value={steps} onChange={(event) => setSteps(Number(event.target.value))}><option value="800">800</option><option value="1000">1000</option><option value="1200">1200</option></select></label>
-              </div>
-              <Button type="button" className="character-lora-train" disabled={submitting || triggerWord.length < 2} onClick={() => void startTraining()}>{submitting ? <><RefreshCw className="spin" size={14} /> Submitting…</> : <><Play size={13} fill="currentColor" /> Train LoRA on fal.ai</>}</Button>
-            </>}
-            {(trainingError || lora.error) && <div className="character-lora-error"><AlertCircle size={13} /> {trainingError || lora.error}</div>}
-          </section>
-          <div className="inspector-section-title"><span>Identity views</span><Images size={14} /></div>
-          <div className="character-detail-view-list">
-            {character.images.map((image, index) => <div key={image.artifact_id}>
-              <Image src={image.url} alt="" width={72} height={72} unoptimized />
-              <span><strong>{characterRoleLabel(image.role)}</strong><small>View {index + 1} · {image.artifact_id}</small></span>
-            </div>)}
-          </div>
-          <label className="field-label character-detail-id"><span>Character ID</span><input value={character.id} readOnly /></label>
-        </div>
-      </aside>
-    </DialogContent>
-  </Dialog>;
+function CharacterCard({ group, item, onOpen }: { group: CharacterRecord[]; item: CharacterRecord; onOpen: (id: string) => void }) {
+  const name = identityName(group[0]);
+  const cover = coverView(item)?.url ?? item.cover_url;
+  const status = item.lora?.status ?? "UNTRAINED";
+  return <button type="button" className="character-card" aria-haspopup="dialog" onClick={() => onOpen(item.id)}
+    aria-label={`${name} · ${lookName(item)} 상세 보기`}>
+    <span className="character-card-cover">
+      {cover ? <Image src={cover} alt="" width={480} height={600} unoptimized /> : <ContactRound size={42} />}
+      <span className="character-photo-count"><Images size={14} />{item.image_count}장</span>
+      <span className="character-samples">{supportingViews(item).map(view =>
+        <Image key={view.artifact_id} src={view.url} width={56} height={64} alt={viewLabel(view)} unoptimized />)}
+      </span>
+    </span>
+    <span className="character-card-caption">
+      <strong>{name}</strong>
+      <span>{lookName(item)}{group.length > 1 && <b> · 룩 {group.length}개</b>}</span>
+      <small data-status={status}>LoRA {trainingLabels[status]}</small>
+    </span>
+  </button>;
 }
 
-export function CharacterLibrary({ selectedCharacterId, onOpenCharacter, onCloseCharacter }: { selectedCharacterId?: string; onOpenCharacter: (characterId: string) => void; onCloseCharacter: () => void }) {
-  const [characters, setCharacters] = useState<CharacterRecord[]>([]);
+export function CharacterLibrary({ selectedCharacterId, onOpenCharacter, onCloseCharacter }: { selectedCharacterId?: string; onOpenCharacter: (id: string) => void; onCloseCharacter: () => void }) {
+  const [characters, setCharacters] = useState<CharacterRecord[]>();
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const refreshCharacters = useCallback(async () => {
-    const items = await frameflowApi.listCharacters();
-    setCharacters(items);
-  }, []);
-
+  const [filter, setFilter] = useState("");
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    frameflowApi.listCharacters()
-      .then((items) => { if (active) setCharacters(items); })
-      .catch((loadError) => { if (active) setError(loadError instanceof Error ? loadError.message : "Characters loading failed"); })
-      .finally(() => { if (active) setLoading(false); });
+    frameflowApi.listCharacters().then(items => { if (active) setCharacters(items); })
+      .catch(err => { if (active) setError(err.message); });
     return () => { active = false; };
+  }, [attempt]);
+
+  const changeCharacter = useCallback((id: string, changes: Partial<CharacterRecord>) => {
+    setCharacters(current => current?.map(item => item.id === id ? { ...item, ...changes } : item));
   }, []);
+  const updateSettings = useCallback(async (id: string, patch: Partial<CharacterLibrarySettings>) => {
+    const owner = characters?.find(item => item.id === id)?.library?.parent_id ?? id;
+    const library = await frameflowApi.editCharacterLibrary(id, patch.profile ? { ...patch, profile_owner_id: owner } : patch);
+    setCharacters(current => current?.map(item => {
+      if (item.id === id) return { ...item, library };
+      if (patch.profile && item.library && (item.library.parent_id ?? item.id) === owner) {
+        return { ...item, library: { ...item.library, profile: library.profile } };
+      }
+      return item;
+    }));
+  }, [characters]);
 
-  const visible = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return characters;
-    return characters.filter((character) => `${character.name} ${character.synopsis}`.toLowerCase().includes(normalized));
-  }, [characters, query]);
-  const selectedCharacter = selectedCharacterId ? characters.find((character) => character.id === selectedCharacterId) : undefined;
+  const pending = characters?.filter(item => ["IN_QUEUE", "IN_PROGRESS"].includes(item.lora?.status ?? "")).map(item => item.id).join(",");
+  const [pollError, setPollError] = useState(false);
+  useEffect(() => {
+    if (!pending) return;
+    let active = true;
+    let timer: number;
+    const poll = async () => {
+      const results = await Promise.allSettled(pending.split(",").map(id => frameflowApi.getCharacterLoraTraining(id)));
+      if (!active) return;
+      setPollError(results.some(result => result.status === "rejected"));
+      for (const result of results) if (result.status === "fulfilled") {
+        const state = result.value;
+        changeCharacter(state.character_id, { lora: { ...state, artifact_id: state.lora_artifact_id } });
+      }
+      timer = window.setTimeout(poll, 5000);
+    };
+    timer = window.setTimeout(poll, 4000);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [pending, changeCharacter]);
 
+  if (error) return <div className="character-empty" role="alert">{error}<Button variant="secondary" onClick={() => { setError(""); setAttempt(n => n + 1); }}>다시 시도</Button></div>;
+  if (!characters) return <div className="view-page character-grid" aria-label="캐릭터 불러오는 중" aria-busy="true">{[1,2,3,4].map(n => <div className="character-placeholder" key={n} />)}</div>;
+  const groups = characterGroups(characters);
+  const normalized = query.trim().toLowerCase();
+  const visible = groups.flatMap(group => {
+    const item = group.find(c => {
+      const status = c.lora?.status ?? "UNTRAINED";
+      return (!filter || filter === status || (filter === "pending" && ["IN_PROGRESS", "IN_QUEUE"].includes(status)))
+        && [identityName(group[0]), c.name, lookName(c), c.synopsis, c.id].join(" ").toLowerCase().includes(normalized);
+    });
+    return item ? [{ group, item }] : [];
+  });
+  const selected = characters.find(item => item.id === selectedCharacterId);
   return <div className="view-page character-library">
     <div className="character-toolbar">
-      <div><span><ContactRound size={16} /> Character bundles</span><small>Character Generator가 만든 단일 이미지 묶음입니다. 콜라주는 미리보기로만 사용됩니다.</small></div>
-      <SearchField className="character-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search characters…" />
+      <div><strong>내 캐릭터</strong><span>{groups.length}명 · 룩 {characters.length}개</span></div>
+      <SearchField className="character-search" value={query} type="search" onChange={event => setQuery(event.target.value)} placeholder="이름, 룩, 프롬프트 검색" aria-label="캐릭터 검색" />
+      <NativeSelect aria-label="LoRA 학습 상태" value={filter} onChange={event => setFilter(event.target.value)}>
+        <option value="">모든 학습 상태</option><option value="UNTRAINED">미학습</option><option value="pending">대기 · 학습 중</option>
+        <option value="READY">학습 완료</option><option value="FAILED">실패</option><option value="CANCELLED">취소됨</option>
+      </NativeSelect>
+      <CharacterCreator characters={characters} onRefresh={setCharacters} onOpenCharacter={onOpenCharacter} />
     </div>
-
-    {loading && <div className="character-library-state"><RefreshCw className="spin" size={20} /><strong>Loading characters…</strong></div>}
-    {error && <div className="character-library-state error"><strong>{error}</strong></div>}
-    {!loading && !error && !visible.length && <div className="character-library-state"><span><ContactRound size={22} /></span><strong>{characters.length ? "No matching characters" : "No characters yet"}</strong><small>Canvas에서 Prompt를 Character Generator에 연결해 첫 캐릭터를 만드세요.</small></div>}
-
-    {!!visible.length && <div className="character-grid">
-      {visible.map((character) => <article className="character-card" key={character.id} role="button" tabIndex={0} aria-haspopup="dialog" aria-label={`Open ${character.name} details`} onClick={() => onOpenCharacter(character.id)} onKeyDown={(event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); onOpenCharacter(character.id); } }}>
-        <div className="character-card-cover">
-          {character.cover_url ? <Image src={character.cover_url} alt={`${character.name} cover`} width={640} height={960} unoptimized /> : <ContactRound size={34} />}
-          <span><Images size={12} /> {character.image_count} views</span>
-          <i><Maximize2 size={12} /> View details</i>
-        </div>
-        <div className="character-card-body">
-          <div><span><Sparkles size={12} /> {character.model_alias || "Generated"}</span><time>{new Date(character.created_at).toLocaleDateString("ko-KR")}</time></div>
-          <h2>{character.name}</h2>
-          <p>{character.synopsis || "No synopsis recorded."}</p>
-          <div className="character-view-strip">
-            {character.images.slice(0, 6).map((image) => <span title={characterRoleLabel(image.role)} key={image.artifact_id}><Image src={image.url} alt={`${character.name} ${characterRoleLabel(image.role)}`} width={160} height={160} unoptimized /></span>)}
-          </div>
-          <footer><code>{character.id}</code><span>{character.images.slice(0, 4).map((image) => characterRoleLabel(image.role)).join(" · ")}</span></footer>
-        </div>
-      </article>)}
-    </div>}
-    {selectedCharacter && <CharacterDetail character={selectedCharacter} onClose={onCloseCharacter} onRefresh={refreshCharacters} key={selectedCharacter.id} />}
+    {pending && pollError && <p role="status">학습 상태를 다시 확인하고 있습니다.</p>}
+    {selectedCharacterId && !selected && <div className="character-empty">캐릭터를 찾을 수 없습니다.<Button onClick={onCloseCharacter}>목록으로</Button></div>}
+    {visible.length ? <div className="character-grid">{visible.map(({group, item}) => <CharacterCard key={group[0].id} group={group} item={item} onOpen={onOpenCharacter} />)}</div>
+      : characters.length ? <div className="character-empty"><SearchX />일치하는 캐릭터가 없습니다.<Button variant="secondary" onClick={() => { setQuery(""); setFilter(""); }}>검색 초기화</Button></div>
+      : <div className="character-empty"><ContactRound />위의 새 캐릭터 버튼을 눌러 이미지 한 장으로 첫 캐릭터를 만들어 보세요.</div>}
+    {selected && <CharacterDetail key={selected.id} character={selected} characters={characters} onOpen={onOpenCharacter} onClose={onCloseCharacter}
+      onSave={updateSettings} onTraining={lora => changeCharacter(selected.id, { lora })} />}
   </div>;
 }

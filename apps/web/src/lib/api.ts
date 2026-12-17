@@ -23,6 +23,8 @@ export interface ReferenceRecord {
   rights_basis: "owned" | "licensed" | "creative_commons" | "analysis_only" | "unknown";
   allow_generation_input: boolean;
   status: "analyzed" | "processing" | "ready";
+  preview_artifact_id?: string | null;
+  analyses?: Array<{ id: string; created_at: string }>;
   metadata: Record<string, unknown>;
   thumbnail_url?: string;
 }
@@ -274,7 +276,33 @@ export interface ProjectSkillRecord {
   enabled: boolean;
 }
 
+export interface CharacterProfile {
+  height_cm?: number | null;
+  weight_kg?: number | null;
+  shoulder_cm?: number | null;
+  chest_cm?: number | null;
+  waist_cm?: number | null;
+  hip_cm?: number | null;
+  build?: string;
+  face?: string;
+  skin?: string;
+  features?: string;
+  generation_notes?: string;
+  review_notes?: string;
+}
+
+export interface CharacterLibrarySettings {
+  parent_id: string | null;
+  look_name: string;
+  look_description?: string;
+  profile?: CharacterProfile;
+  cover_id: string | null;
+  pinned_ids: string[];
+}
+
 export interface CharacterRecord {
+  library?: CharacterLibrarySettings;
+  reference_images?: CharacterRecord["images"];
   id: string;
   created_at: string;
   name: string;
@@ -641,7 +669,66 @@ export interface LibraryPage<T> {
   offset: number;
   limit: number;
   has_more: boolean;
+  facets?: { creators: string[]; collections: string[] };
   summary?: { total: number; ready: number; processing: number; approved: number };
+  counts?: Record<AssetLibraryView | "total", number>;
+  asset_total?: number;
+}
+
+export type AssetLibraryView = "results" | "all" | "inbox" | "archived";
+export type AssetLibraryRole = "source" | "intermediate" | "result" | "unknown";
+export type AssetLibraryExtent = "full" | "segment" | "frame" | "unknown";
+export interface AssetLibraryFilters {
+  q: string;
+  view: AssetLibraryView;
+  role?: AssetLibraryRole;
+  extent?: AssetLibraryExtent;
+  tag: string;
+  grouped: boolean;
+  sort: "newest" | "oldest" | "name";
+}
+export interface AssetLibraryItem extends ArtifactListItem {
+  title: string;
+  custom_title: string | null;
+  role: AssetLibraryRole;
+  extent: AssetLibraryExtent;
+  role_override: AssetLibraryRole | null;
+  extent_override: AssetLibraryExtent | null;
+  preferred: boolean;
+  archived: boolean;
+  reviewed: boolean;
+  tags: string[];
+  collections: Array<{ id: string; name: string }>;
+  stack_id: string | null;
+  stack_name: string | null;
+  stack_kind: "versions" | "variants" | null;
+  stack_size: number;
+  parent_count: number;
+  child_count: number;
+  start_seconds: number | null;
+}
+export interface AssetLibraryChanges {
+  title?: string | null;
+  role?: AssetLibraryRole | null;
+  extent?: AssetLibraryExtent | null;
+  preferred?: boolean;
+  archived?: boolean;
+  reviewed?: boolean;
+  tags?: string[];
+  add_tags?: string[];
+  add_collection_id?: string;
+  remove_collection_id?: string;
+  unstack?: boolean;
+}
+export interface AssetCollection {
+  id: string;
+  name: string;
+  filters: AssetLibraryFilters | null;
+  count: number;
+}
+export interface AssetLibraryDetail {
+  asset: AssetLibraryItem;
+  related: Array<{ direction: "source" | "derived"; relation: string; asset: { id: string; type: string; title: string; url: string | null } }>;
 }
 
 export interface ArtifactDetail {
@@ -817,10 +904,11 @@ export const frameflowApi = {
   setSkillEnabled: (skillId: string, enabled: boolean) => request<ProjectSkillRecord>(`/skills/${encodeURIComponent(skillId)}/installation?enabled=${String(enabled)}`, { method: "PUT" }),
   workspaceSummary: () => request<WorkspaceSummary>("/workspace/summary"),
   listCharacters: () => request<CharacterRecord[]>("/characters"),
-  startCharacterLoraTraining: (characterId: string, payload: { trigger_word: string; steps?: number; learning_rate?: number }) => request<CharacterLoraTrainingState>(`/characters/${characterId}/lora-training`, { method: "POST", body: JSON.stringify(payload) }),
+  editCharacterLibrary: (id: string, changes: Partial<CharacterLibrarySettings> & { profile_owner_id?: string }) => request<CharacterLibrarySettings>(`/characters/${encodeURIComponent(id)}/library`, { method: "PATCH", body: JSON.stringify(changes) }),
+  startCharacterLoraTraining: (characterId: string, payload: { image_artifact_ids?: string[]; trigger_word: string; steps?: number; learning_rate?: number }) => request<CharacterLoraTrainingState>(`/characters/${characterId}/lora-training`, { method: "POST", body: JSON.stringify(payload) }),
   getCharacterLoraTraining: (characterId: string) => request<CharacterLoraTrainingState>(`/characters/${characterId}/lora-training`),
   listCanvases: () => request<CanvasDocument[]>("/canvases"),
-  createCanvas: (name = "Untitled canvas") => request<CanvasDocument>("/canvases", { method: "POST", body: JSON.stringify({ name, document: EMPTY_CANVAS_DOCUMENT }) }),
+  createCanvas: (name = "Untitled canvas", document = EMPTY_CANVAS_DOCUMENT) => request<CanvasDocument>("/canvases", { method: "POST", body: JSON.stringify({ name, document }) }),
   getCanvas: (canvasId: string) => request<CanvasDocument>(`/canvases/${canvasId}`),
   saveCanvas: (canvasId: string, payload: { name: string; document?: CanvasDocumentV1; nodes?: Array<Record<string, unknown>>; edges?: Array<Record<string, unknown>>; active_run_id?: string; expected_revision?: number; draft_contract?: WorkflowDraftContract }) => request<CanvasDocument>(`/canvases/${canvasId}`, { method: "PUT", body: JSON.stringify(payload) }),
   exportCanvasPackage: (canvasId: string) => requestBlob(`/canvases/${canvasId}/export`),
@@ -846,7 +934,7 @@ export const frameflowApi = {
   deleteWorkflowAnnotation: (annotationId: string) => request<void>(`/workflow-annotations/${annotationId}`, { method: "DELETE" }),
   runWorkflow: (workflowId: string, payload: { version?: number; inputs: Record<string, unknown> }) => request<CanvasRunRecord>(`/workflows/${workflowId}/runs`, { method: "POST", body: JSON.stringify(payload) }),
   inspectReferences: (urls: string[]) => request<InspectResult[]>("/references/inspect", { method: "POST", body: JSON.stringify({ urls }) }),
-  referencePage: (options: { q: string; rights: string; status: string; offset: number; limit: number }, signal?: AbortSignal) => {
+  referencePage: (options: { q: string; rights: string; status: string; creator?: string; collection?: string; analysis?: string; offset: number; limit: number }, signal?: AbortSignal) => {
     const query = new URLSearchParams({ ...options, offset: String(options.offset), limit: String(options.limit) });
     return request<LibraryPage<ReferenceRecord>>(`/references/page?${query}`, { signal });
   },
@@ -854,6 +942,17 @@ export const frameflowApi = {
     const query = new URLSearchParams({ types: types.join(","), q, offset: String(offset), limit: String(limit) });
     return request<LibraryPage<ArtifactListItem>>(`/artifacts/page?${query}`, { signal });
   },
+  assetLibraryPage: (options: AssetLibraryFilters & { types: string; collection_id?: string; stack_id?: string; offset: number; limit: number }, signal?: AbortSignal) => {
+    const query = new URLSearchParams();
+    Object.entries(options).forEach(([key, value]) => { if (value !== undefined && value !== "") query.set(key, String(value)); });
+    return request<LibraryPage<AssetLibraryItem>>(`/asset-library/page?${query}`, { signal });
+  },
+  assetLibraryDetail: (id: string, signal?: AbortSignal) => request<AssetLibraryDetail>(`/asset-library/items/${encodeURIComponent(id)}`, { signal }),
+  updateAssetLibrary: (artifactIds: string[], changes: AssetLibraryChanges) => request<{ items: AssetLibraryItem[] }>("/asset-library/items", { method: "PATCH", body: JSON.stringify({ artifact_ids: artifactIds, changes }) }),
+  createAssetStack: (artifactIds: string[], name: string, kind: "versions" | "variants") => request<{ id: string; name: string; kind: string }>("/asset-library/stacks", { method: "POST", body: JSON.stringify({ artifact_ids: artifactIds, name, kind }) }),
+  assetCollections: (signal?: AbortSignal) => request<AssetCollection[]>("/asset-library/collections", { signal }),
+  createAssetCollection: (name: string, filters?: AssetLibraryFilters) => request<AssetCollection>("/asset-library/collections", { method: "POST", body: JSON.stringify({ name, filters }) }),
+  deleteAssetCollection: (id: string) => request<void>(`/asset-library/collections/${encodeURIComponent(id)}`, { method: "DELETE" }),
   listReferences: () => request<ReferenceRecord[]>("/references"),
   importReference: (metadata: InspectResult, rightsBasis: ReferenceRecord["rights_basis"] = "analysis_only") => request<{ reference_id: string; deduplicated: boolean; artifact_ids: string[] }>("/references/import", { method: "POST", body: JSON.stringify({ metadata, rights_basis: rightsBasis, allow_generation_input: ["owned", "licensed", "creative_commons"].includes(rightsBasis), allow_direct_asset_use: ["owned", "licensed"].includes(rightsBasis) }) }),
   createReferenceSet: (name: string, referenceIds: string[]) => request<{ id: string; name: string; reference_ids: string[] }>("/reference-sets", { method: "POST", body: JSON.stringify({ name, reference_ids: referenceIds }) }),

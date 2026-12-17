@@ -13,6 +13,7 @@ __pycache__/
 *.tsbuildinfo
 *.db
 artifacts/
+!apps/api/app/contexts/artifacts/
 /imports/
 /output/
 /*.ass

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { StudioSidebar } from "@/components/layout/studio-sidebar";
@@ -27,12 +27,14 @@ function pageTitle(pathname: string): { eyebrow: string; title: string } {
   return { eyebrow: "Workspace configuration", title: "Settings" };
 }
 
+export const StudioCanvases = createContext<CanvasDocument[] | null | undefined>(undefined);
+
 export function StudioShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const title = pageTitle(pathname);
   const [apiStatus, setApiStatus] = useState<{ connected: boolean; googleConfigured: boolean; openaiConfigured: boolean } | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null);
-  const [canvases, setCanvases] = useState<CanvasDocument[]>([]);
+  const [canvases, setCanvases] = useState<CanvasDocument[] | null>();
 
   useEffect(() => {
     let active = true;
@@ -56,7 +58,7 @@ export function StudioShell({ children }: { children: ReactNode }) {
     ]).then(([summary, canvasItems]) => {
       if (!active) return;
       if (summary) setWorkspace(summary);
-      if (canvasItems) setCanvases(canvasItems);
+      setCanvases(canvasItems);
     });
     return () => { active = false; };
   }, [pathname]);
@@ -79,7 +81,7 @@ export function StudioShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="grid min-h-screen grid-cols-[240px_minmax(0,1fr)] overflow-hidden max-[980px]:grid-cols-[64px_minmax(0,1fr)]">
-      <StudioSidebar pathname={pathname} workspace={workspace} canvases={canvases} />
+      <StudioSidebar pathname={pathname} workspace={workspace} canvases={canvases ?? []} />
 
       <main className="main-stage">
         <header className="topbar">
@@ -103,7 +105,7 @@ export function StudioShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <section className="view-container">{children}</section>
+        <section className="view-container"><StudioCanvases.Provider value={canvases}>{children}</StudioCanvases.Provider></section>
       </main>
     </div>
   );

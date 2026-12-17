@@ -68,9 +68,17 @@ RUN_OPERATIONS = {
 }
 
 ARTIFACT_OPERATIONS = {
+    ("GET", "/asset-library/page"),
+    ("PATCH", "/asset-library/items"),
+    ("GET", "/asset-library/items/{artifact_id}"),
+    ("POST", "/asset-library/stacks"),
+    ("GET", "/asset-library/collections"),
+    ("POST", "/asset-library/collections"),
+    ("DELETE", "/asset-library/collections/{collection_id}"),
     ("GET", "/artifacts"),
     ("GET", "/artifacts/page"),
     ("GET", "/characters"),
+    ("PATCH", "/characters/{character_id}/library"),
     ("POST", "/characters/{character_id}/lora-training"),
     ("GET", "/characters/{character_id}/lora-training"),
     ("GET", "/artifacts/{artifact_id}"),

@@ -1,6 +1,9 @@
 import * as THREE from "three";
+import { HeadSurface } from "./head-surface";
+import type { Angles } from "./head-motion";
+import type { HeadProfile } from "./head-profile";
 import { HEAD_OUTLINE, PARTS, type ArtPart } from "./parts";
-import { add, angle, angleDelta, clamp, length, mix, neutralPose, rotate, sub, type Anchors, type Point, type Pose } from "./rig";
+import { add, angle, angleDelta, clamp, length, mix, neutralPose, rotate, sub, torsoTransform, type Anchors, type Point, type Pose } from "./rig";
 
 import { neckTransform } from "./rig";
 import { partitionArtwork } from "./artwork-partition";
@@ -29,6 +32,9 @@ uniform vec3 lightDirection;
 uniform float lightStrength;
 uniform float lightMix;
 uniform float isHead;
+uniform vec2 jaw;
+uniform float collar;
+uniform float trimNeck;
 uniform float mouth;
 uniform float inspection;
 uniform vec3 inspectionColor;
@@ -45,7 +51,7 @@ float capsule(vec2 p, vec2 a, vec2 b) {
 }
 void main() {
   vec4 color = texture2D(artwork, vUv);
-  if (color.a < 0.025) discard;
+  if (color.a < 0.025 || (trimNeck > .5 && vArt.y < 309.)) discard;
   ${expressionFragment}
   vec3 n = normalize(vNormal);
   float diffuse = max(0.0, dot(n, lightDirection));
@@ -59,6 +65,11 @@ void main() {
       float d = capsule(vPosition.xy, blockers[i].xy+offset, blockers[i].zw+offset);
       visibility *= mix(0.76,1.0,smoothstep(blockerDepth[i].x-5.0,blockerDepth[i].x+12.0,d));
     }
+  }
+  if (collar > .5) {
+    vec2 toChin = (vPosition.xy - jaw + lightDirection.xy*8.) / vec2(73.,39.);
+    float chinShadow = 1.-smoothstep(.35,1.65,length(toChin));
+    color.rgb *= mix(vec3(1.),vec3(.73,.61,.57),chinShadow*(.56+.44*lightMix));
   }
   color.rgb *= mix(1.0, (0.25+cel*lightStrength*0.75)*visibility, lightMix);
   // An authored mouth control independent of body geometry; keeps the line-art style.
@@ -114,6 +125,21 @@ export class PuppetScene {
   private faceArtwork: FaceArtwork | null = null;
   private faceRig: FaceRigRenderer | null = null;
   private liveFace = false;
+  private headSurface?: HeadSurface;
+  private headFrame?: { profile: HeadProfile; angles: Angles; dt: number };
+  private fixedPose = "";
+
+  async loadHead(sheet: string) {
+    if (!this.headSurface) {
+      this.headSurface = new HeadSurface();
+      this.scene.add(this.headSurface.mesh);
+    }
+    await this.headSurface.load(sheet);
+  }
+  setHeadFrame(profile: HeadProfile | null, angles: Angles, dt: number) {
+    this.headFrame = profile ? { profile, angles, dt } : undefined;
+  }
+  get headEngine() { return this.headSurface?.engine; }
   private faceRigValues = neutralRigFace();
   private framing = { x: 512, y: 755, height: 1650, minimumWidth: 0 };
   lightStrength = 1;
@@ -144,7 +170,7 @@ export class PuppetScene {
     this.shadow.position.set(512, 1504, -120); this.shadow.renderOrder = -1000; this.scene.add(this.shadow);
     this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(mount); this.resize();
   }
-  async load(url: string, headUrl?: string) {
+  async load(url: string, headUrl?: string, separateHead = false) {
     const root = url.slice(0, url.lastIndexOf("/") + 1);
     const [source, completion, replacementHead] = await Promise.all([this.loadPlate(url), this.loadPlate(`${root}body-underpaint-v2.png`),headUrl?this.loadPlate(headUrl):Promise.resolve(null)]);
     if (this.disposed) return;
@@ -169,6 +195,30 @@ export class PuppetScene {
     bodyContext.globalCompositeOperation="source-over";
     const remainder=document.createElement("canvas"); remainder.width=1024; remainder.height=1536;
     remainder.getContext("2d")!.putImageData(bodyPixels,0,0); bodyContext.drawImage(remainder,0,0);
+    if (separateHead) {
+      // Bridge the original cut between the straps and shoulders with the
+      // existing torso backing. Only draw this layer under a replacement head.
+      const collar = document.createElement("canvas");
+      collar.width = 1024; collar.height = 370;
+      const ctx = collar.getContext("2d")!;
+      ctx.drawImage(completion,0,30);
+      // Start below the underpaint's original chin. Extend the clean neck
+      // to the head pivot so roll won't reveal the old jaw or an empty seam.
+      ctx.clearRect(470,240,80,54);
+      ctx.drawImage(completion,470,234,80,30,470,240,80,54);
+      const mask = ctx.createLinearGradient(0,336,0,361);
+      mask.addColorStop(0,"#000"); mask.addColorStop(1,"transparent");
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.fillStyle = mask; ctx.fillRect(0,0,1024,370);
+      const sides = ctx.createLinearGradient(395,0,625,0);
+      for (const [at,alpha] of [[0,0],[.09,1],[.91,1],[1,0]])
+        sides.addColorStop(at,alpha?"#000":"transparent");
+      ctx.fillStyle = sides; ctx.fillRect(0,0,1024,370);
+      this.createLayer(collar, {
+        id: "collar", depth: 31, chain: ["chest","neck"], radius: 120,
+        polygon: [[395,285],[468,285],[468,240],[554,240],[554,285],[625,285],[625,325],[596,349],[596,362],[422,362],[422,349],[395,325]],
+      });
+    }
     const surfaces=this.connectedLeftShoulder?separateShoulderGarment(body):null;
     const parts = this.connectedLeftShoulder ? PARTS.filter(p => p.id !== "left-arm").flatMap(p => p.id === "body" ? [CONNECTED_LEFT_BODY,SHOULDER_GARMENT] : [p]) : PARTS;
     for (const part of parts) this.createLayer(part.id===SHOULDER_GARMENT.id?surfaces!.garment:part.id===CONNECTED_LEFT_BODY.id?surfaces!.skin:part.id === "head" ? head : part.paint === "body" || part.id.includes("arm") ? body : source, part);
@@ -203,6 +253,7 @@ export class PuppetScene {
     geometry.setAttribute("surfaceNormal", new THREE.Float32BufferAttribute(normals, 3)); geometry.setAttribute("artworkPoint", new THREE.Float32BufferAttribute(points.flat(), 2)); geometry.setIndex(indices);
     const material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, transparent: true, side: THREE.DoubleSide, depthWrite: false, depthTest: false, uniforms: {
       ...this.faceArtwork!.uniforms,
+      trimNeck: { value: 0 }, collar: { value: part.id === "collar" ? 1 : 0 }, jaw: { value: new THREE.Vector2() },
       artwork: { value: texture }, lightDirection: { value: this.light }, lightStrength: { value: 1 }, lightMix: { value: this.lightMix }, isHead: { value: part.id === "head" ? 1 : 0 }, mouth: { value: 0 },
       inspection: { value: 0 }, inspectionColor: { value: new THREE.Color(part.id === "left-arm" ? "#8672cd" : "#c9cec5") },
       blockers: { value: Array.from({ length: 5 }, () => new THREE.Vector4()) }, blockerDepth: { value: Array.from({ length: 5 }, () => new THREE.Vector2()) },
@@ -210,7 +261,7 @@ export class PuppetScene {
     const mesh = new THREE.Mesh(geometry, material); mesh.frustumCulled = false; this.scene.add(mesh);
     this.layers.push({ part, mesh, points, normals, shoulder: joined ? new ShoulderSurface(points, indices, this.rest) : undefined });
   }
-  setRest(rest: Anchors) { this.rest = rest; }
+  setRest(rest: Anchors) { this.rest = rest; this.fixedPose = ""; }
   async configureFaceRig(profile: FaceRig2D, library: ExpressionLibrary) {
     this.faceRig ??= new FaceRigRenderer(); await this.faceRig.configure(profile,library); this.setLiveFace(this.liveFace);
   }
@@ -248,7 +299,21 @@ export class PuppetScene {
     if (this.disposed) return;
     this.pose = pose;
     this.faceArtwork?.tick();
+    const frame = this.headFrame, surface = this.headSurface;
+    const multi = !!(frame && surface?.ready(frame.profile.sheet) && this.liveFace && this.faceRig?.canIsolate);
+    if (surface) surface.mesh.visible = multi;
+    const activeHead = multi ? frame?.profile : undefined;
+    this.faceRig?.setIsolated(multi,activeHead?.referenceStyle,activeHead?.eyeFit);
     if(this.liveFace)this.faceRig?.render(this.faceRigValues,performance.now());
+    if (multi && surface && frame && this.faceRig) {
+      const pivot = torsoTransform(add(this.rest.head,[0,62]),this.rest,pose).point;
+      surface.render(frame.profile,frame.angles,frame.dt,this.faceRigValues,this.faceRig.texture,
+        sub(pivot,[0,62]),this.light,this.lightMix,this.lightStrength);
+    }
+    // A face-only capture has a stationary skeleton. Retain its GPU buffers.
+    const signature = multi ? JSON.stringify([pose.joints,pose.depth,pose.headTurn,pose.headTilt,this.inspectionMode]) : "";
+    const reuse = !!signature && this.fixedPose === signature;
+    this.fixedPose = signature;
     const authoredFace = this.liveFace&&this.faceRig?.ready ? 1 : this.faceArtwork?.effectStrength ?? 0;
     (this.backdrop.material as THREE.MeshBasicMaterial).color.set(this.background);
     this.renderer.setClearColor(this.background);
@@ -258,7 +323,17 @@ export class PuppetScene {
       [j.leftShoulder, j.leftElbow, 28, 20 + (pose.depth.leftElbow ?? 0)], [j.leftElbow, j.leftWrist, 23, 20 + (pose.depth.leftWrist ?? 0)],
     ];
     for (const layer of this.layers) {
-      const { part, mesh, points } = layer, segments = this.segments(part, pose);
+      const { part, mesh, points } = layer;
+      mesh.visible = part.id === "collar" ? multi : !(multi && part.id === "head");
+      if (!mesh.visible) continue;
+      mesh.material.uniforms.trimNeck.value = multi && part.id === "body" ? 1 : 0;
+      if (part.id === "collar" && surface) mesh.material.uniforms.jaw.value.copy(surface.jaw);
+      if (reuse) {
+        mesh.material.uniforms.lightMix.value = this.lightMix;
+        mesh.material.uniforms.lightStrength.value = this.lightStrength;
+        continue;
+      }
+      const segments = this.segments(part, pose);
       const position = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
       const normal = mesh.geometry.getAttribute("surfaceNormal") as THREE.BufferAttribute;
       const shoulderPoints = layer.shoulder?.deform(pose);
@@ -294,8 +369,13 @@ export class PuppetScene {
           const second = add(b.s.target, rotate(sub(source, b.s.start), b.s.delta));
           target = [mix(first[0], second[0], weight), mix(first[1], second[1], weight)];
           orientation = a.s.delta + angleDelta(b.s.delta, a.s.delta) * weight;
+          if (multi && part.id.includes("arm")) {
+            // Blend angles around the shared elbow instead of interpolating
+            // rotated positions, which pinches the inside of a bent elbow.
+            target = add(a.s.end,rotate(sub(source,a.s.restEnd),orientation));
+          }
           if (part.id === "body" && source[1] < this.rest.chest[1]) {
-            const attached = neckTransform(source, this.rest, pose); target = attached.point; orientation = attached.angle;
+            const attached = multi ? torsoTransform(source,this.rest,pose) : neckTransform(source, this.rest, pose); target = attached.point; orientation = attached.angle;
           }
           const chosen = weight > .5 ? b.s : a.s;
           const d = sub(chosen.restEnd, chosen.start), size = Math.max(1, length(d)), across = (sub(source, chosen.start)[0] * d[1] - sub(source, chosen.start)[1] * d[0]) / size;
@@ -340,6 +420,7 @@ export class PuppetScene {
     this.disposed = true; this.resizeObserver.disconnect();
     this.faceArtwork?.dispose();
     this.faceRig?.dispose();
+    this.headSurface?.dispose();
     for (const { mesh } of this.layers) { (mesh.material.uniforms.artwork.value as THREE.Texture).dispose(); mesh.material.dispose(); mesh.geometry.dispose(); }
     for (const m of [this.backdrop, this.shadow]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
     this.shadowTexture.dispose(); this.renderer.dispose(); this.renderer.domElement.remove();

@@ -8,6 +8,7 @@ from typing import Any
 from .contracts import NodeDefinition, NodeExecutionContext, NodeExecutionResult, NodeExecutor
 from .editor_refs import node_editor_ref_registry
 from .executors.portrait import PreparePortrait, SpeechMotion, RenderPortrait, OverlayPortrait
+from .executors.portrait.photo import OverlayPhotos
 from .executors.narration import Narrate
 from .executors.character_turnaround import CharacterTurnaroundExecutor, TurnaroundTo3DExecutor
 from .executors.practice import StudyScreenExecutor, PracticeTrackExecutor, PracticeMotionExecutor, PracticeGuideExecutor
@@ -221,6 +222,7 @@ node_registry = NodeRegistry(
         "avatar-motion": SpeechMotion(),
         "avatar-render": RenderPortrait(),
         "video-avatar_overlay": OverlayPortrait(),
+        "video-photo-overlay": OverlayPhotos(),
         "study-screen": StudyScreenExecutor(),
         "practice-track": PracticeTrackExecutor(),
         "practice-motion": PracticeMotionExecutor(),

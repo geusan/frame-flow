@@ -11,6 +11,7 @@ import { BodyTrackingSession } from "./tracking-session";
 import { ExpressionPanel } from "./expression-panel";
 import type { ExpressionImage, ExpressionLibrary } from "./expression-library";
 import { useFaceRigController } from "./face-rig-controller";
+import { UpperBodyPanel } from "./upper-body-panel";
 import { FaceRigPanel } from "./face-rig-panel";
 import { WebcamFaceOverlay } from "./webcam-face-overlay";
 import {RIG_HEAD_IMAGE} from "./avatar-artwork";
@@ -41,7 +42,15 @@ export function AvatarStudio({ faceFirst = false }: { faceFirst?: boolean }) {
   const [status, setStatus] = useState("캐릭터와 참고 동작을 준비하고 있습니다."), [running, setRunning] = useState(false), [starting, setStarting] = useState(false), [recording, setRecording] = useState(false);
   const [lighting, setLighting] = useState(DEFAULT_LIGHTING), [test, setTest] = useState(""), [blink, setBlink] = useState(0), [mouth, setMouth] = useState(0);
   const faceTest = useRef({ blink: 0, mouth: 0 });
-  const face = useFaceRigController(scene,ready);
+  const face = useFaceRigController(scene,ready,faceFirst);
+  const bodyCapture = useRef(false);
+  const [faceRunning,setFaceRunning] = useState(false);
+  const followBody = useCallback((next?: Pose) => {
+    if (bodyCapture.current || modeRef.current !== "tracking") return;
+    if (next) tracked.current = next;
+    lastTracked.current = next ? window.performance.now() : 0;
+  }, []);
+  const upperView = useCallback(() => scene.current?.setFraming(512,397,920,850), []);
   const faceTick = face.tick, faceReceive = face.receive, resetFaceCapture = face.resetCapture, facePreview = face.preview;
   const [incomingLibrary,setIncomingLibrary] = useState<ExpressionLibrary|null>(null);
   const [artExpression, setArtExpression] = useState(false);
@@ -58,7 +67,7 @@ export function AvatarStudio({ faceFirst = false }: { faceFirst?: boolean }) {
       try { const saved = localStorage.getItem(storageKey); if (saved) initial = parseProfile(JSON.parse(saved)); } catch { /* Keep the checked-in rig if a local edit is invalid. */ }
       profileRef.current = initial; setProfile(initial); performance.current = motion; setDuration(motion.duration);
       localScene = new module.PuppetScene(mount.current, initial.anchors); scene.current = localScene;
-      await localScene.load(`${assetRoot}/base.png`,RIG_HEAD_IMAGE);
+      await localScene.load(`${assetRoot}/base.png`,RIG_HEAD_IMAGE,faceFirst);
       if (!active) return;
       if (faceFirst) localScene.setFraming(512,205,440,640);
       setReady(true); setStatus(faceFirst ? "웹캠 얼굴 연결을 누르고 무표정을 보정하세요." : "참고 영상의 전신 동작을 재생합니다.");
@@ -70,11 +79,15 @@ export function AvatarStudio({ faceFirst = false }: { faceFirst?: boolean }) {
         if (!rigRef.current && modeRef.current === "reference") {
           if (playingRef.current) timeRef.current = (timeRef.current + dt) % motion.duration;
           target = solvePose(frameAt(motion, timeRef.current), rest, motion.width / motion.height, current.current, hipOrigin(motion.frames[0], motion.width / motion.height));
-        } else if (!rigRef.current && modeRef.current === "tracking" && now - lastTracked.current < 700) target = tracked.current;
+        } else if (!rigRef.current && modeRef.current === "tracking" && lastTracked.current > 0 && now - lastTracked.current < 700) target = tracked.current;
         else if (!rigRef.current) { target.blink = faceTest.current.blink; target.mouth = faceTest.current.mouth; }
         current.current = rigRef.current ? neutralPose(rest) : smoothPose(current.current, target, dt, options.current.smoothing);
         localScene.setLight(options.current.direction, options.current.height); localScene.lightMix = options.current.mix; localScene.lightStrength = options.current.strength; localScene.background = options.current.background;
-        faceTick(now,dt);
+        const fromBody = modeRef.current === "reference" || (modeRef.current === "tracking" && bodyCapture.current);
+        faceTick(now,dt,fromBody ? {
+          yaw: current.current.headTurn * 30 / .65,
+          pitch: 0, roll: current.current.headTilt * 180 / Math.PI,
+        } : undefined);
         localScene.render(current.current, timeRef.current);
         if (now - lastUi > 66) { setPose(current.current); setTime(timeRef.current); setViewBox(localScene.viewBox); lastUi = now; }
         if (reference.current && modeRef.current === "reference") {
@@ -100,7 +113,7 @@ export function AvatarStudio({ faceFirst = false }: { faceFirst?: boolean }) {
       lastTracked.current = window.performance.now();
     }, (text, active) => { setStatus(text); setRunning(active); setStarting(!active && text.endsWith("…")); if(!active&&!text.endsWith("…"))resetFaceCapture(); });
     session.current = s;
-    const f = new CameraSession(input.current,frame=>faceReceive({time:frame.timestamp/1000,pose:[],expressions:frame.values,faceDetected:frame.detected,faceLandmarks:frame.landmarks?.map(p=>[p[0],p[1],p[2],1])},window.performance.now()),(text,active)=>{setStatus(text);setRunning(active);setStarting(!active&&text.endsWith('…'));if(!active&&!text.endsWith('…'))resetFaceCapture();});
+    const f = new CameraSession(input.current,frame=>faceReceive({time:frame.timestamp/1000,pose:[],expressions:frame.values,faceDetected:frame.detected,faceLandmarks:frame.landmarks?.map(p=>[p[0],p[1],p[2],1])},window.performance.now(),frame.matrix),(text,active)=>{setStatus(text);setRunning(active);setFaceRunning(active);setStarting(!active&&text.endsWith('…'));if(!active&&!text.endsWith('…'))resetFaceCapture();});
     faceSession.current=f;
     const hidden = () => { if (document.hidden) { s.stop(); f.stop(); playingRef.current = false; setPlaying(false); if (recorder.current?.state === "recording") recorder.current.stop(); } };
     document.addEventListener("visibilitychange", hidden);
@@ -108,13 +121,13 @@ export function AvatarStudio({ faceFirst = false }: { faceFirst?: boolean }) {
   }, [faceReceive, resetFaceCapture]);
 
   const changeMode = (next: Mode) => {
-    resetFaceCapture(); session.current?.stop(false); faceSession.current?.stop(false); setRunning(false); setStarting(false); setTest(""); modeRef.current = next; setMode(next);
+    resetFaceCapture(); session.current?.stop(false); faceSession.current?.stop(false); setRunning(false); setFaceRunning(false); lastTracked.current = 0; setStarting(false); setTest(""); modeRef.current = next; setMode(next);
     rigRef.current = false; setRigEditing(false);
     if (next === "reference") { playingRef.current = true; setPlaying(true); setStatus("참고 영상의 전신 동작을 재생합니다."); }
     else { reference.current?.pause(); setStatus("준비 자세에서 리그와 표정을 확인하세요."); }
   };
-  const start = (file?: File | string) => { face.setMode("live"); changeMode("tracking"); origin.current = undefined; lastTracked.current = 0; setStarting(true); void session.current?.start(file); };
-  const startFace = (file?: File) => { face.setMode('live');changeMode('tracking');lastTracked.current=0;setStarting(true);void faceSession.current?.start(file); };
+  const start = (file?: File | string) => { face.setMode("live"); changeMode("tracking"); bodyCapture.current=true; origin.current = undefined; lastTracked.current = 0; setStarting(true); void session.current?.start(file); };
+  const startFace = (file?: File) => { face.setMode('live');changeMode('tracking');bodyCapture.current=false;lastTracked.current=0;setStarting(true);void faceSession.current?.start(file); };
   const edit = () => { changeMode("neutral"); rigRef.current = !rigEditing; setRigEditing(!rigEditing); setShowRig(!rigEditing); setStatus(!rigEditing ? "관절점을 드래그해 위치를 조정하세요. 캐릭터 기준 좌우입니다." : "리그 편집을 마쳤습니다."); };
   const updateProfile = (next: RigProfile) => { profileRef.current = next; setProfile(next); scene.current?.setRest(next.anchors); current.current = neutralPose(next.anchors); };
   const save = () => { try { const valid = parseProfile(profileRef.current); localStorage.setItem(storageKey, JSON.stringify(valid)); setStatus("이 브라우저에 2D 리그를 저장했습니다."); } catch (e) { setStatus(e instanceof Error ? e.message : "리그 저장 실패"); } };
@@ -135,10 +148,13 @@ export function AvatarStudio({ faceFirst = false }: { faceFirst?: boolean }) {
   };
   const example = (name: string, at: number) => { changeMode("reference"); playingRef.current = false; setPlaying(false); scrub(at); setTest(name); };
 
-  const facePanel = <FaceRigPanel face={face} initialCloseup={faceFirst} cameraStatus={status} ready={ready} running={running} starting={starting} start={startFace} stop={() => changeMode("neutral")} focus={focusExpression} importLibrary={(library) => { setIncomingLibrary(library);face.setLibrary(library); }} />;
+  const facePanel = <FaceRigPanel face={face} initialCloseup={faceFirst}
+    upperView={faceFirst ? upperView : undefined}
+    bodyControls={faceFirst && <UpperBodyPanel active={faceRunning && face.mode === "live"} video={input} profile={profileRef} onPose={followBody}/>}
+    cameraStatus={status} ready={ready} running={running} starting={starting} start={startFace} stop={() => changeMode("neutral")} focus={focusExpression} importLibrary={(library) => { setIncomingLibrary(library);face.setLibrary(library); }} />;
 
   return <div className={styles.studio} aria-label="2D 아바타 작업영역" tabIndex={0}>
-    <header className={styles.header}><div><span className={styles.eyebrow}>ILLUSTRATED AVATAR</span><h1>{faceFirst ? "내 표정을 따라 움직이는 2D 얼굴." : "그림이 나를 따라 움직이도록."}</h1><p>{faceFirst ? "웹캠 연결 → 무표정 보정 → 눈·입·눈썹·시선 리그 조정" : "원화 기반 얼굴 리그 · 웹캠 표정 · 전신 동작"}</p></div><a href="#avatar-face-rig">얼굴 리그로 이동 ↓</a><Link href="/live-avatar">다른 아바타 선택 ↗</Link></header>
+    <header className={styles.header}><div><span className={styles.eyebrow}>ILLUSTRATED AVATAR</span><h1>{faceFirst ? "내 표정을 따라 움직이는 2D 얼굴." : "그림이 나를 따라 움직이도록."}</h1><p>{faceFirst ? "웹캠 연결 → 정면에서 무표정 보정 → 고개와 상체 조정" : "원화 기반 얼굴 리그 · 웹캠 표정 · 전신 동작"}</p></div><a href="#avatar-face-rig">얼굴 리그로 이동 ↓</a><Link href="/live-avatar">다른 아바타 선택 ↗</Link></header>
     <div className={styles.workspace}>
       <section className={styles.preview}>
         <div className={styles.previewTop}><span><i className={ready ? styles.dot : ""} />{rigEditing ? "리그 편집" : mode === "tracking" ? "내 움직임" : mode === "reference" ? "참고 동작" : "준비 자세"}</span><div><button type="button" className={showRig ? styles.selected : ""} onClick={() => setShowRig(!showRig)}><Move size={14} /> 관절 표시</button><button type="button" disabled={!ready} onClick={() => { scene.current?.canvas.toBlob((b) => b && download(b, "avatar-frame.png")); }}><Download size={14} /> 이미지</button></div></div>
@@ -154,7 +170,7 @@ export function AvatarStudio({ faceFirst = false }: { faceFirst?: boolean }) {
           </svg>}
           {!ready && <div className={styles.loading}>{error || "원화와 리그를 준비하는 중…"}</div>}
           {recording && <div className={styles.recordBadge}><i /> 녹화 중</div>}
-          <div className={styles.stageLabel}><span>CAT / 01</span><span>2D ART · LIVE MOTION</span></div>
+          <div className={styles.stageLabel}><span>{faceFirst && face.head.library.enabled && face.eyeAppearance.enabled && face.mode !== "reference" ? face.head.profile.name : "CAT / 01"}</span><span>2D ART · LIVE MOTION</span></div>
         </div>
         <div className={styles.transport}><button type="button" aria-label={playing ? "동작 일시정지" : "동작 재생"} disabled={mode !== "reference" || rigEditing} onClick={() => { playingRef.current = !playing; setPlaying(!playing); }}>{playing && mode === "reference" ? <Pause size={18} /> : <Play size={18} />}</button><span>{time.toFixed(1)}s</span><input aria-label="참고 동작 재생 위치" type="range" min={0} max={duration - .05} step={.04} value={time} disabled={mode !== "reference" || rigEditing} onChange={(e) => scrub(Number(e.target.value))} /><span>{duration.toFixed(1)}s</span><button type="button" disabled={!ready} onClick={() => scrub(0)} aria-label="처음으로"><RotateCcw size={16} /></button></div>
       </section>
@@ -164,7 +180,7 @@ export function AvatarStudio({ faceFirst = false }: { faceFirst?: boolean }) {
           <div className={styles.reference}><video ref={reference} src={referenceUrl} muted playsInline loop preload="metadata" /><div><strong>스타일 & 동작 레퍼런스</strong><p>같은 동작을 새 캐릭터에 적용합니다.</p><button type="button" onClick={() => start(referenceUrl)} disabled={!ready || starting}>영상에서 실시간 추적 ↗</button></div></div>
           <div className={styles.inputActions}><Button onClick={() => start()} disabled={!ready || starting || running}><Camera size={15} />{starting ? "연결 중…" : "웹캠으로 움직이기"}</Button><label className={styles.fileButton}><Upload size={15} /> 동작 영상 불러오기<input aria-label="동작 영상 불러오기" type="file" accept="video/*" disabled={!ready || starting} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) start(file); }} /></label></div>
           <div className={mode === "tracking" ? styles.tracking : styles.hidden}>{!faceFirst && <div className={styles.cameraImage}><video ref={input} muted playsInline onLoadedMetadata={e=>setCameraAspect(e.currentTarget.videoWidth/Math.max(1,e.currentTarget.videoHeight))} />{face.showMesh && <WebcamFaceOverlay points={face.telemetry.landmarks} aspect={cameraAspect} />}</div>}<div><Button variant="outline" onClick={() => { origin.current = undefined; setStatus("현재 위치를 중심으로 맞춥니다."); }}>중심 맞추기</Button><Button variant="outline" onClick={() => { session.current?.stop(); changeMode("neutral"); }}>종료</Button></div></div>
-          <p className={styles.help}>얼굴만 보여도 얼굴 리그를 추적합니다. 몸 동작도 연결하려면 전신이 화면에 들어오게 서 주세요. 영상은 브라우저 안에서 처리합니다.</p>
+          <p className={styles.help}>{faceFirst ? "앉은 자세에서는 위의 웹캠 얼굴 연결을 사용하세요. 전신 동작은 골반과 다리까지 보이게 서 주세요." : "얼굴만 보여도 얼굴 리그를 추적합니다. 전신 동작은 몸 전체가 보이게 서 주세요."} 영상은 브라우저 안에서 처리합니다.</p>
         </section>
         <section><div className={styles.sectionTitle}><span>02</span><h2>리그 확인</h2><button type="button" disabled={!ready} onClick={edit}>{rigEditing ? <><Check size={14} /> 편집 완료</> : <><Move size={14} /> 관절 수정</>}</button></div>
           <Link className={styles.labLink} href="/live-avatar/2d/shoulder">왼쪽 어깨만 수동으로 테스트 ↗</Link>

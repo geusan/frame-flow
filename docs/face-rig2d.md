@@ -133,7 +133,7 @@ Visual QA found eyebrow-raise differences bounded to `(334,318)-(448,333)` in th
 
 ## Nine-point eyebrow controls
 
-Each independent eyebrow now exposes nine controls (inner=1, middle=5, outer=9). Each has editable X/Y offsets and expression-response gain. The renderer interpolates local adjustments between these controls over the existing three-anchor motion, preserving old appearance at zero offsets/gain one. These are editable render controls, not eighteen new MediaPipe channels. The detailed editor shows numbered points; body mesh debug shows all eighteen brow points. Defaults preserve existing rig documents. **얼굴 리그 저장** stores them in `frameflow.brow-detail.v1`; the older portable package does not yet include this separate authoring record.
+Each independent eyebrow now exposes nine controls (inner=1, middle=5, outer=9). Each has editable X/Y offsets and expression-response gain. The renderer samples thickness and color from the painted brow and fills one continuous contour through all nine handles to prevent gaps between segments. These are editable render controls, not eighteen new MediaPipe channels. The detailed editor shows numbered points; body mesh debug shows all eighteen brow points. Defaults preserve existing rig documents. **얼굴 리그 저장** stores them in `frameflow.brow-detail.v1`; the older portable package does not yet include this separate authoring record.
 
 Validation: `node --experimental-strip-types apps/web/scripts/test-brow-detail.mjs` checks control independence, response gain, interpolation and legacy defaults.
 
@@ -176,3 +176,81 @@ Tests: `test-tongue-rig.mjs` covers axes, extension, curl, closure and legacy de
 Outer brow raises feed the separate brow controls; squint raises lower lids while lowering upper lids; jaw and cheek/nose values deform the facial control mesh; mouthClose suppresses lip separation without zeroing jaw input; dimple/lateral/shrug deform the mouth separately. Forward jaw, cheek volume, dimple and nose movement are stylized 2.5D approximations, not a physically complete facial model. The **전체 MediaPipe 채널** panel exposes all 51 selectable channels, raw/applied values and isolated/manual-combination testing.
 
 Validation: `test-all-face-channels.mjs` checks unique count, calibration and each new mapping. `output/all-face-channels/qa.cjs` checks every additional channel yields a rendered change (mouthClose against an open-jaw baseline), plus local face-video input. This verifies wiring, not tracking accuracy across all users/lighting conditions.
+
+## 9방향 머리 리그
+
+`/live-avatar/2d/face`에서 **고개 움직임**을 연다. 기본 캐릭터는 고양이와 민트다. 머리, 표정의 배치, 홍채 색, 회전 감도, 관성을 캐릭터별로 조정할 수 있다. 전신 원화와 관절, 51개 표정 입력, 눈꺼풀·눈썹의 개별 제어점과 입·혀 설정은 공통이다. 눈썹 간격과 두 연동 비율은 캐릭터별로 저장한다. 기존 원화는 **9방향 사용 중**을 눌러 끄거나 **제작 자료 보기**로 확인한다. 독립 눈 리그가 꺼져 있으면 기존 원화를 사용한다.
+
+1. **웹캠 얼굴 연결**을 누르고 정면을 향해 **무표정 보정**을 한다. 표정과 같은 24프레임에서 회전 기준을 얻는다. 얼굴을 놓치거나 500ms 이상 새 프레임이 없으면 정면으로 완화한다. 정면 보정값과 카메라 프레임은 저장하지 않는다.
+2. **각도 테스트 · 축별 감도**에서 수동 회전 또는 9방향 버튼으로 확인한다. 화면 기준 오른쪽, 아래, 시계 방향이 각각 양수다. 수동 각도를 고정한 상태에서 표정과 시선을 따로 테스트할 수 있다. **웹캠 각도 복귀**로 해제한다. 축마다 추적 강도, 미세 움직임 무시, 최대 각도, 떨림 완화와 반전을 조정한다. 전신 동작 경로는 기존 좌우와 기울기를 사용한다.
+3. **방향별 기준점 · 얼굴 배치**에서 방향을 선택해 28개 기준점과 원화 오프셋을 맞춘다. 좌우는 화면 기준이다. 점을 드래그하거나 숫자를 입력한다. 화살표 키는 0.25px, Shift와 함께 누르면 1px씩 이동한다. 목 접점에 맞게 머리 위치와 크기를 조정한다. 눈 크기, 홍채 색, 앞머리 가림도 조절한다. 얼굴 길이와 너비, 눈매와 입매, 코와 입 크기는 **얼굴형 · 코와 입 크기**에서 맞춘다.
+4. **머리카락 · 귀 · 장식 관성**에서 앞머리, 양쪽 옆머리, 양쪽 귀, 장식의 흔들림 크기, 복귀 주파수, 감쇠를 각각 맞춘다. 없는 부위의 흔들림은 0으로 둔다. 원화 안의 해당 부위에 변형을 적용하므로 과도한 값은 인접 픽셀도 당길 수 있다.
+5. **캐릭터 · 각도 저장**으로 현재 선택과 모든 머리 설정을 브라우저의 IndexedDB에 저장한다. **캐릭터 추가 · 내보내기**에서 선택한 머리의 원화와 설정을 담은 `avatar.head_angles.v1` JSON을 내보내거나 다시 추가한다. 기존 표정 리그 패키지는 별도로 유지한다.
+
+### 다른 캐릭터 만들기
+
+**현재 3×3 시트 내려받기**로 틀을 얻는다. 한 변 384~4096px, 12MB 이하, 투명 PNG 또는 WebP 정사각형을 쓴다. 각 칸은 같은 배율의 머리만 포함하며 가장자리에는 여백이 필요하다. 눈·눈썹·입은 비우고 코와 턱선, 앞머리, 장식은 그린다. 고개를 갸웃하는 회전은 런타임에서 처리한다.
+
+| 위아래 / 좌우 | 왼쪽 30° | 정면 | 오른쪽 30° |
+| --- | --- | --- | --- |
+| 위 20° | 왼쪽 위 | 위 | 오른쪽 위 |
+| 정면 | 왼쪽 | 정면 | 오른쪽 |
+| 아래 20° | 왼쪽 아래 | 아래 | 오른쪽 아래 |
+
+새 시트를 추가하면 선택한 캐릭터의 설정을 복사한다. 정면과 수평 양옆, 위아래, 대각선 순으로 조정한다. 한 방향만 수정할 때는 **방향별 기준점 · 얼굴 배치**에서 그 방향의 정사각형 그림을 교체한 사본을 만든다. 원화는 보존된다. 기본 피부 경계 추정은 따뜻한 피부색과 대비가 뚜렷한 머리카락에 맞췄다. 색이 비슷하거나 가림이 큰 캐릭터는 중간 각도에서 윤곽이 어긋날 수 있다.
+
+### 구현 및 검증
+
+- `head-motion.ts`는 기준 회전의 역과 현재 회전을 곱한 뒤 축별로 필터링한다. 부위별 감쇠 스프링은 1/120초 이하의 간격으로 적분한다.
+- `head-profile.ts`에 두 시트의 9×28 기준점을 정의한다. 좌표 단위는 칸당 418이다. `head-surface.ts`는 인접한 최대 네 방향을 97×97 격자에 맞춘다. 셰이더가 머리 윤곽과 피부 경계의 부호 거리, 표정 레이어를 합성한다. 정지한 몸과 변하지 않은 격자의 GPU 버퍼는 재사용한다.
+- `apps/web/native/head-warp/lib.rs`를 변경하면 `rustup target add wasm32-unknown-unknown` 후 `npm run build:head-warp --workspace apps/web`로 배포용 `public/avatars/head-warp-v1.wasm`을 갱신한다. 해당 바이너리가 포함되어 있어 일반 웹 빌드에는 Rust가 필요하지 않다. 로드 또는 SIMD 지원 실패 시 동일한 계산을 JavaScript로 수행한다.
+- `npm run test:head-angles --workspace apps/web`로 보정, 리셋, 관성, 원화 계약, 방향 가중치, 윤곽 및 두 구현의 수치 일치를 확인한다. `node --experimental-transform-types apps/web/scripts/test-all-face-channels.mjs`로 표정 신호를 확인한다.
+- 원화와 생성 프롬프트는 `apps/web/public/avatars/cat-2d-v1/head-angles-v1/`에 있다. 이 리그는 브라우저에서 편집하는 자료이며 워크플로 계약에는 포함되지 않는다.
+
+## 웹캠 얼굴과 상체 동시 추적
+
+`/live-avatar/2d/face`에서 **웹캠 얼굴 연결**을 누르면 같은 카메라로 얼굴과 상체를 추적한다. **얼굴 영상으로 추적 테스트**에도 같은 설정이 적용된다. **상반신 보기**는 화면 구도만 바꾼다. 얼굴을 확대해도 추적은 계속된다.
+
+1. 양쪽 어깨가 보이게 앉고 정면을 본다. 처음 유효한 어깨 6프레임으로 상체 중심과 기울기를 맞춘다. 골반은 프레임 밖에 있어도 된다. 자세를 바꿨다면 **상체 중심 맞추기**를 누른다. 얼굴 각도와 표정의 기준은 **무표정 보정**으로 별도 설정한다.
+2. **상체와 팔 감도**에서 좌우 이동, 위아래 이동, 어깨 기울기, 팔 움직임을 각각 0~200%로 조절한다. 0%면 해당 입력을 무시한다. 감도와 상체 기준은 세션에만 유지된다. **상체 추적 켜짐**을 눌러 끄면 얼굴 추적이 유지되고 추가 워커는 종료된다.
+3. 팔꿈치와 손목의 감지 개수는 좌우를 합쳐 표시한다. 팔꿈치가 보이는 쪽에서 손목까지 보이면 아래팔도 회전한다. 잠깐 가려진 관절은 이전 각도를 160ms 유지한 뒤 서서히 푼다. 양쪽 어깨를 함께 잡지 못하면 약 0.5초 후 기본 자세로 돌아온다. 1.6초 넘게 놓쳤다가 다시 인식하면 중심을 다시 잡는다.
+4. 상체 모드는 어깨를 기준으로 몸통과 목을 움직이고, 하체는 기본 자세를 따라 이동한다. 손가락, 손목 비틀기와 화면 깊이는 별도로 추정하지 않는다. 다리까지 움직이려면 **움직임 연결**의 **웹캠으로 움직이기**로 전신이 보이는 영상을 사용한다.
+
+얼굴 세션이 카메라와 영상 재생을 관리한다. 상체 워커는 기존 로컬 모델 묶음의 포즈 모델만 사용한다. 긴 변 512px, 최대 초당 15회로 제한하고 처리 중에는 다음 프레임을 건너뛴다. 얼굴이나 상체의 추론 속도와 캔버스 그리기 속도는 다르다. `upper-body.ts`는 감지한 어깨 폭과 영상 종횡비를 이용해 어깨 중심과 회전을 리그에 옮긴다. 상체의 움직임은 머리의 회전 중심을 이동시키며 얼굴의 회전값과 표정은 얼굴 추적기가 계속 제공한다.
+
+머리 시트를 읽을 때 위쪽 세 방향의 턱 아래로 길게 이어지는 피부 영역과 양옆에 그려진 짧은 목 그림자를 검사한다. 턱을 따라 그려진 얇은 선이 다른 방향의 뒷머리와 합쳐지지 않도록 분리한다. 목이 함께 그려져 있으면 겹치는 부분을 가린 뒤 피부와 머리카락의 윤곽을 각각 보간한다. 몸통의 목에 현재 턱 위치에 따른 그림자를 한 번 그린다. 원본 파일은 바꾸지 않는다. 추가 원화의 경우 기본 캐릭터와 피부색이나 배치가 크게 다르면 자동 분리가 부정확할 수 있으므로 목이 없는 투명 머리 시트를 권장한다.
+
+`npm run test:head-angles --workspace apps/web`로 목 분리와 상체 보정, 관절 길이, 가림 처리를 검사한다. `node --experimental-transform-types apps/web/scripts/test-avatar-2d-session.mjs`로 얼굴 영상 공유, 초기화 취소와 추적 종료를 확인한다.
+
+## 얼굴형과 이목구비 비율
+
+**고개 움직임 → 얼굴형 · 코와 입 크기**에서 여섯 항목을 캐릭터별로 조절한다. 9방향을 켜고 정면과 위쪽, 양옆을 번갈아 확인한다.
+
+- **눈에서 턱까지 길이**는 75~110%로 바꿀 수 있다. 고양이는 정면 기준 85%, 민트는 100%로 시작한다. 고개를 기울이거나 돌리면 원화에 이미 반영된 원근에 맞춰 보정량을 줄인다. 턱 그림자도 조정한 턱 끝을 따라간다.
+- **원화 눈매와 입매**는 0~100%로 조절한다. 고양이는 100%로 시작한다. 동공과 홍채의 모양, 반사광, 눈썹 기울기, 눈 간격, 홍조와 다문 입에 함께 적용한다. 눈동자의 시선과 눈 깜빡임은 계속 독립적으로 제어할 수 있다. 입을 벌리면 설정한 입 크기까지 자연스럽게 펼쳐진다.
+- **볼 너비**와 **턱 너비**는 원화의 78~112% 범위에서 1%씩 바꾼다. 100%로 두면 해당 부위는 원래 너비가 된다. 눈 아래부터 턱 끝까지 두 값을 부드럽게 연결하며, 고개를 옆으로 돌릴 때는 보정 강도를 줄인다.
+- **코 크기**와 **입 크기**는 부품 기준으로 0.01배씩 조절한다. 고양이의 기본값은 볼 91%, 턱 86%, 코 1.25배, 입 1.31배다. 민트의 기본값은 볼과 턱 100%, 코 1배, 입 1.08배다.
+- **얼굴 비율 기본값 복원**은 이 여섯 항목만 되돌린다. 가져온 시트는 얼굴 길이와 너비 100%, 원화 눈매와 입매 0%, 코 1배, 입 1.08배로 돌아간다. **캐릭터 · 각도 저장**을 누르면 다음 접속에도 설정이 유지된다. JSON을 내보낼 때도 여섯 값이 포함된다.
+
+## 눈썹과 눈꺼풀 미세 조정
+
+**고개 움직임 → 눈썹·눈꺼풀 미세 조정**에서 **아래 보기 테스트**를 누르면 양쪽 눈썹 안쪽을 든 채 아래를 본다. 조정을 마치면 **웹캠으로 복귀**를 누른다.
+
+- **눈썹과 눈 사이 간격**은 얼굴 원화 좌표에서 −4~4px 범위를 0.05px씩 조절한다. 기본값은 −1.5px이고 값을 줄이면 눈썹이 눈에 가까워진다.
+- **시선에 따른 눈꺼풀 이동**은 위아래 시선을 눈꺼풀이 따라가는 정도다. 기본값은 80%다.
+- **눈썹과 눈꺼풀 연동**은 시선이나 표정에 따라 눈썹과 눈꺼풀 사이가 과도하게 벌어지는 움직임을 줄인다. 기본값은 65%다. 눈을 깜빡일 때는 눈썹이 함께 내려가지 않는다.
+
+**캐릭터 · 각도 저장**을 누르면 세 값이 캐릭터별로 저장된다. 내보낸 JSON에도 포함되며 이전 파일에서 빠진 값은 기본값으로 채운다.
+
+한쪽 눈썹만 다듬으려면 **본체 눈썹·입 맞추기 → 눈썹 정밀 제어점 · 좌우 각 9개**에서 눈꺼풀 선을 보며 점을 끈다. 선택한 점은 방향키로 0.05씩, Shift와 방향키로 0.5씩 움직인다. 개별 제어점은 **얼굴 리그 저장**으로 현재 브라우저에 저장하며 캐릭터끼리 공유한다.
+
+## 원화 기반 얼굴 부품
+
+**고개 움직임 → 원화 기반 얼굴 부품**에서 새 원화와 부품 9개를 확인한다. 각 항목은 해당 영역만 잘라 투명 PNG로 저장한다. **얼굴 부품 시트 전체 내려받기**로 전체 원화를 받을 수 있다.
+
+- 눈 원화에서 눈꺼풀의 안쪽 윤곽을 따고 위아래 9개씩의 조절점을 유지한다. 윗속눈썹과 감은 눈은 별도 그림으로 눈의 열림 정도와 움직임에 맞춰 적용한다. 홍채는 눈동자 안쪽과 가장자리를 분리해 구면에 투영한다. 눈을 좌우로 뒤집어도 양쪽 반사광의 광원 방향은 유지한다.
+- 눈썹은 좌우에 각각 9개의 조절점이 있다. 코의 위치는 방향별 기준점과 코 찡그림에 반응한다. **코 크기**를 0으로 두면 머리 시트에 그려진 코를 그대로 사용한다. **볼 홍조**는 미소와 볼 찡그림에 반응하며 0으로 끌 수 있다.
+- 다문 입은 중간이 끊어진 선을 사용한다. 입을 열면 기존 입술 조절점에 맞춰 웃는 입과 둥근 입의 내부 색을 합성한다. 윗니, 아랫니와 혀를 따로 조절할 수 있다.
+- **캐릭터 · 각도 저장**은 기존 머리 설정과 함께 코 크기와 홍조를 저장한다. 이전 프로필의 저장값을 유지하고 빠진 길이와 너비, 원화 눈매와 입매, 코 크기는 시트별 기본값으로 채운다. 홍조가 없으면 1을 사용한다. 얼굴 부품 원화는 캐릭터가 공유하며, 홍채 색과 눈·입 크기는 각 머리 설정을 따른다.
+
+원화와 생성 프롬프트는 `apps/web/public/avatars/cat-2d-v1/face-parts-v2/`에 있다. `face-parts.ts`의 좌표는 1254×1254 시트 기준이다. `npm run test:head-angles --workspace apps/web`로 시트의 PNG 형식, 영역 경계와 겹침, 부품 변형, 캐릭터 설정을 검사한다.

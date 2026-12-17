@@ -1,7 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
+import { characterLabels } from "@/components/characters/library-model";
 import {
   Activity,
   ArrowRight,
@@ -11,10 +12,12 @@ import {
   Box,
   Braces,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   CircleCheck,
   Clapperboard,
   ContactRound,
+  Copy,
   Crosshair,
   Dna,
   Film,
@@ -31,6 +34,7 @@ import {
   Mic2,
   Paintbrush,
   Play,
+  Plus,
   RefreshCw,
   ScrollText,
   Search,
@@ -47,11 +51,15 @@ import {
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { StatusPill } from "@/components/ui/status-pill";
 import { VideoPlayer } from "@/components/ui/video-player";
 import { PromptTokenEditor } from "@/features/workflows/components/prompt-token-editor";
 import { API_BASE, type ArtifactListItem, type CharacterRecord } from "@/lib/api";
-import { inputHandleId, type CanvasOutput, type IconName, type StickyColor, type StudioFlowNode } from "@/lib/canvas-model";
+import { inputHandleId, type CanvasOutput, type IconName, type ReferenceInputs, type StickyColor, type StudioFlowNode } from "@/lib/canvas-model";
+import { InputThumbnail } from "@/features/nodes/input-thumbnail";
+import { executionError } from "@/features/nodes/execution-error";
+import { inputThumbnail } from "@/features/nodes/inspector-values";
 import { ImageOutputGallery } from "@/components/media/image-output-gallery";
 import { MediaDownloadButton } from "@/components/media/media-download-button";
 import { isModel3DArtifactType, modelPreviewUrl } from "@/features/nodes/model-preview";
@@ -96,7 +104,11 @@ export interface CanvasSpaceHoldRequest {
 }
 
 export interface NodeActions {
+  referencePorts?: Map<string, ReferenceInputs>;
+  referenceChoices?: (id: string, port: string) => { source: StudioFlowNode; connect: () => void }[];
+  disconnectReference?: (id: string, index: number, edge: string) => void;
   openNodeDetails: (nodeId: string) => void;
+  copyNodeId: (nodeId: string) => void;
   canRun?: (nodeId: string) => boolean;
   runStep: (nodeId: string) => void;
   updateConfig: (nodeId: string, value: string) => void;
@@ -112,7 +124,7 @@ export interface NodeActions {
   characterOptions: CharacterRecord[];
 }
 
-export const NodeActionsContext = createContext<NodeActions>({ openNodeDetails: () => undefined, runStep: () => undefined, updateConfig: () => undefined, updateStickyColor: () => undefined, openDrawingEditor: () => undefined, getPromptImages: () => [], uploadAsset: () => undefined, importAssetUrl: () => undefined, selectAsset: () => undefined, selectCharacter: () => undefined, beginSpaceHold: ({ commit }) => commit(), assetOptions: [], characterOptions: [] });
+export const NodeActionsContext = createContext<NodeActions>({ openNodeDetails: () => undefined, copyNodeId: () => undefined, runStep: () => undefined, updateConfig: () => undefined, updateStickyColor: () => undefined, openDrawingEditor: () => undefined, getPromptImages: () => [], uploadAsset: () => undefined, importAssetUrl: () => undefined, selectAsset: () => undefined, selectCharacter: () => undefined, beginSpaceHold: ({ commit }) => commit(), assetOptions: [], characterOptions: [] });
 
 export function CanvasNodeStatus({ data, compact = false }: { data: StudioFlowNode["data"]; compact?: boolean }) {
   return <StatusPill status={data.status} compact={compact} />;
@@ -260,13 +272,14 @@ function CharacterPickerPopover({ nodeId, value }: { nodeId: string; value: stri
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const selected = actions.characterOptions.find((character) => character.id === value);
+  const labels = characterLabels(actions.characterOptions);
   const normalized = query.trim().toLowerCase();
-  const visible = actions.characterOptions.filter((character) => !normalized || `${character.name} ${character.synopsis}`.toLowerCase().includes(normalized));
+  const visible = actions.characterOptions.filter((character) => !normalized || `${labels.get(character.id)} ${character.name} ${character.synopsis}`.toLowerCase().includes(normalized));
   return <Popover open={open} onOpenChange={setOpen}>
     <div className="node-asset-picker node-character-picker nodrag nopan">
       <PopoverTrigger asChild><button className={`node-asset-picker-trigger ${selected ? "has-selection" : ""}`} type="button">
         <span className="node-asset-trigger-thumb image">{selected?.cover_url ? <i style={{ backgroundImage: `url(${selected.cover_url})` }} /> : <ContactRound size={16} />}</span>
-        <span><strong>{selected?.name ?? "Choose a character"}</strong><small>{selected ? `${selected.image_count} identity views · Click to replace` : `${actions.characterOptions.length} saved characters`}</small></span>
+        <span><strong>{labels.get(value) ?? "Choose a character"}</strong><small>{selected ? `${selected.image_count} identity views · Click to replace` : `${actions.characterOptions.length} saved characters`}</small></span>
         <ChevronDown size={14} />
       </button></PopoverTrigger>
     </div>
@@ -274,9 +287,9 @@ function CharacterPickerPopover({ nodeId, value }: { nodeId: string; value: stri
       <div className="node-asset-popover-head"><span><strong>Characters</strong><small>Select a reusable identity bundle</small></span><button type="button" onClick={() => setOpen(false)} aria-label="Close character picker"><X size={13} /></button></div>
       <label className="node-asset-popover-search"><Search size={12} /><input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.stopPropagation()} placeholder="Search characters…" /></label>
       <div className="node-asset-popover-grid node-character-grid nowheel">
-        {visible.map((character) => <button type="button" className={character.id === value ? "selected" : ""} key={character.id} onClick={() => { actions.selectCharacter(nodeId, character.id); setOpen(false); }} title={character.name}>
+        {visible.map((character) => <button type="button" className={character.id === value ? "selected" : ""} key={character.id} onClick={() => { actions.selectCharacter(nodeId, character.id); setOpen(false); }} title={labels.get(character.id)}>
           <span className="node-asset-popover-media"><i style={{ backgroundImage: `url(${character.cover_url})` }} />{character.id === value && <b><CircleCheck size={13} /></b>}</span>
-          <strong>{character.name}</strong><small>{character.image_count} views</small>
+          <strong>{labels.get(character.id)}</strong><small>{character.image_count} views</small>
         </button>)}
         {!visible.length && <div className="node-asset-popover-empty">No characters found</div>}
       </div>
@@ -337,6 +350,66 @@ function DrawingCanvasNode({ id, data, selected }: NodeProps<StudioFlowNode>) {
   </article>;
 }
 
+function ImageSource({ source }: { source?: StudioFlowNode }) {
+  const media = inputThumbnail("Image", source?.data, API_BASE);
+  const title = source?.data.output?.title || source?.data.preview || source?.data.label || "이미지 없음";
+  return <>
+    {media ? <InputThumbnail key={media.url} media={media} /> : <ImageIcon size={16} />}
+    <span className="reference-name" title={title}>{title}</span>
+  </>;
+}
+
+function ReferenceImageInputs({ id, inputs }: { id: string; inputs: ReferenceInputs }) {
+  const actions = useContext(NodeActionsContext);
+  const [open, setOpen] = useState(false);
+  const updateInternals = useUpdateNodeInternals();
+  const { rows, limit, images } = inputs;
+  const available = !limit || images.size < limit;
+  const signature = rows.map(row => row.handle ?? row.edge.id).join("|");
+  useLayoutEffect(() => { updateInternals(id); }, [id, updateInternals, signature, available]);
+
+  const freeHandle = <Handle type="target" position={Position.Left} id={inputs.key}
+    className="typed-handle type-image reference-handle reference-add" aria-label="참고 이미지 연결"
+    style={limit ? undefined : { top: `${100 * (rows.length + 2) / (rows.length + 3)}%` }}>
+    <Plus size={14} /><span>이미지 노드를 여기에 연결하세요</span>
+  </Handle>;
+  // The prompt editor already displays its own clickable image tokens.
+  if (!limit) return <>
+    {rows.map(({ handle }, i) => <Handle key={handle} id={handle} type="target" position={Position.Left}
+      className="typed-handle type-image reference-handle" isConnectable={false}
+      style={{ top: `${100 * (i + 2) / (rows.length + 3)}%` }}>{i + 1}</Handle>)}
+    {freeHandle}
+  </>;
+  const choices = open ? actions.referenceChoices?.(id, inputs.key) ?? [] : [];
+  return <section className="node-references" aria-label="참고 이미지"
+    onClick={event => { if ((event.target as HTMLElement).closest("button")) event.stopPropagation(); }}>
+    <header>참고 이미지 <span>{images.size} / {limit}</span></header>
+    {rows.map(({ edge, source, handle }, i) => <div className="reference-row" key={edge.id}>
+      {handle ? <Handle id={handle} type="target" position={Position.Left} isConnectable={false}
+        className="typed-handle type-image reference-handle" aria-label={`참고 이미지 ${i + 1}`}>{i + 1}</Handle>
+        : <small className="reference-number">{i + 1}</small>}
+      <ImageSource source={source} />
+      {handle ? <button type="button" className="reference-remove nodrag nopan" aria-label={`참고 이미지 ${i + 1} 연결 해제`}
+        onClick={() => actions.disconnectReference?.(id, inputs.index, edge.id)}><X size={14} /></button>
+        : <small title="프롬프트 노드에서 연결을 변경할 수 있습니다">프롬프트 경유</small>}
+    </div>)}
+    {available && <div className="reference-row">
+      {freeHandle}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild><button type="button" className="reference-choose nodrag nopan">
+          <ImageIcon size={14} />이미지 노드 연결<ChevronDown size={13} />
+        </button></PopoverTrigger>
+        <PopoverContent className="reference-options nodrag nopan nowheel" aria-label="연결할 이미지 노드">
+          {choices.length ? choices.map(({ source, connect }) => <button key={source.id} type="button"
+            onClick={() => { setOpen(false); connect(); }}><ImageSource source={source} /></button>)
+            : <p>연결할 이미지가 없습니다. 캔버스에 이미지를 붙여넣거나 이미지 노드를 추가하세요.</p>}
+        </PopoverContent>
+      </Popover>
+    </div>}
+    {inputs.error && <p role="alert">{inputs.error}</p>}
+  </section>;
+}
+
 function WorkflowNode(props: NodeProps<StudioFlowNode>) {
   const { id, data, selected } = props;
   const actions = useContext(NodeActionsContext);
@@ -344,6 +417,9 @@ function WorkflowNode(props: NodeProps<StudioFlowNode>) {
   if (data.key === "utility.drawing") return <DrawingCanvasNode {...props} />;
   const Icon = icons[data.icon];
   const inputs = data.inputTypes ?? [];
+  const references = actions.referencePorts?.get(id);
+  const inputTop = (index: number) => references?.limit ? "27px"
+    : `${((index + 1) / (inputs.length + 1 + (references?.rows.length ?? 0))) * 100}%`;
   const running = ["QUEUED", "CLAIMED", "SUBMITTED", "RUNNING"].includes(data.status);
   const progress = Math.max(0, Math.min(100, data.runProgress ?? 0));
   const runningLabel = data.outputType === "Character"
@@ -363,25 +439,31 @@ function WorkflowNode(props: NodeProps<StudioFlowNode>) {
   const editor = nodeEditor[data.key];
   return (
     <article className={`workflow-node kind-${data.kind} ${selected ? "selected" : ""} status-border-${data.status.toLowerCase()}`}>
-      {inputs.map((type, index) => (
+      {inputs.map((type, index) => index === references?.index ? null : (
         <Handle
           key={`${type}-${index}`}
           type="target"
           position={Position.Left}
           id={inputHandleId(type, index)}
           className={`typed-handle type-${type.toLowerCase()}`}
-          style={{ top: `${((index + 1) / (inputs.length + 1)) * 100}%` }}
+          style={{ top: inputTop(index) }}
         >
           <span>{type}</span>
         </Handle>
       ))}
-      {data.inputPorts?.flatMap((port, index) => [port.key, `input-${port.key}`].map((handle) => <Handle key={`alias-${handle}`} type="target" position={Position.Left} id={handle} isConnectable={false} style={{ top: `${((index + 1) / (inputs.length + 1)) * 100}%`, opacity: 0, pointerEvents: "none" }} />))}
+      {data.inputPorts?.flatMap((port, index) => index === references?.index ? [] : [port.key, `input-${port.key}`].map((handle) => <Handle key={`alias-${handle}`} type="target" position={Position.Left} id={handle} isConnectable={false} style={{ top: inputTop(index), opacity: 0, pointerEvents: "none" }} />))}
       <div className="node-head">
         <span className="node-icon"><Icon size={16} /></span>
         <span className="node-title"><small>{data.key}</small><strong>{data.label}</strong></span>
         <CanvasNodeStatus data={data} compact />
       </div>
       <p className="node-description">{data.description}</p>
+      {data.status === "FAILED" && <button type="button" className="node-failure nodrag nopan"
+        onClick={(event) => { event.stopPropagation(); actions.openNodeDetails(id); }}>
+        <span><strong>실행 실패</strong>{executionError(data.lastError, data.logs)}</span>
+        <ChevronRight size={16} aria-hidden /><span className="sr-only">오류 상세 보기</span>
+      </button>}
+      {references && <ReferenceImageInputs id={id} inputs={references} />}
       {running && <div className="node-running-indicator" aria-live="polite">
         <LoaderCircle className="spin" size={16} />
         <span><strong>{runningLabel}…</strong><small>{progress > 5 ? `${progress}% complete` : "Provider request in progress"}</small></span>
@@ -649,4 +731,16 @@ function MotionTrackOutput({ output, stateLabel }: { output: CanvasOutput; state
   </div>;
 }
 
-export const nodeTypes = { studio: WorkflowNode };
+function WorkflowNodeWithContextMenu(props: NodeProps<StudioFlowNode>) {
+  const actions = useContext(NodeActionsContext);
+  return <ContextMenu>
+    <ContextMenuTrigger asChild>
+      <div><WorkflowNode {...props} /></div>
+    </ContextMenuTrigger>
+    <ContextMenuContent className="nodrag nopan nowheel" onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+      <ContextMenuItem onSelect={() => actions.copyNodeId(props.id)}><Copy size={14} /> Copy Node ID</ContextMenuItem>
+    </ContextMenuContent>
+  </ContextMenu>;
+}
+
+export const nodeTypes = { studio: WorkflowNodeWithContextMenu };

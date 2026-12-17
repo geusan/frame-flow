@@ -1,0 +1,49 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "video.photo_overlay",
+  "contract_version": 1,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "정지 사진 배치",
+    "description": "세로 영상에 원형 사진을 표시하고 지정 구간에는 큰 사진으로 전환합니다. 해설 사진을 생략하면 같은 사진을 사용합니다.",
+    "category": "Video",
+    "icon": "render",
+    "cost_label": "$0.00",
+    "keywords": ["사진", "정지 이미지", "아바타", "photo", "overlay"]
+  },
+  "ports": {
+    "inputs": [
+      { "key": "background", "type": "media.video.v1", "label": "배경 영상", "required": true },
+      { "key": "badge", "type": "media.image.v1", "label": "원형 사진", "required": true },
+      { "key": "detail", "type": "media.image.v1", "label": "해설 사진" }
+    ],
+    "outputs": [{ "key": "video", "type": "media.video.v1", "label": "사진 합성 화면" }]
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["layout", "x", "y", "diameter", "badge_zoom", "badge_focus", "upper_y", "upper_focus", "upper_segments"],
+    "properties": {
+      "layout": { "type": "string", "title": "레이아웃", "enum": ["일반", "뉴스 프레임"], "default": "일반", "x-workflow-input": { "enabled": true, "type": "enum" } },
+      "x": { "type": "integer", "title": "원형 왼쪽 (px)", "minimum": 0, "maximum": 980, "default": 38, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "y": { "type": "integer", "title": "원형 위쪽 (px)", "minimum": 0, "maximum": 1820, "default": 1435, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "diameter": { "type": "integer", "title": "원형 지름 (px)", "minimum": 100, "maximum": 1080, "default": 396, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "badge_zoom": { "type": "number", "title": "원형 사진 확대 배율", "minimum": 1, "maximum": 3, "default": 1, "x-workflow-input": { "enabled": true, "type": "number" } },
+      "badge_focus": { "type": "number", "title": "원형 사진 세로 정렬 (0 상단, 1 하단)", "minimum": 0, "maximum": 1, "default": 0.5, "x-workflow-input": { "enabled": true, "type": "number" } },
+      "upper_y": { "type": "integer", "title": "해설 사진 위쪽 (px)", "minimum": 0, "maximum": 1170, "default": 428, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "upper_focus": { "type": "number", "title": "해설 사진 세로 정렬 (0 상단, 1 하단)", "minimum": 0, "maximum": 1, "default": 0.5, "x-workflow-input": { "enabled": true, "type": "number" } },
+      "upper_segments": { "type": "string", "title": "큰 사진 구간 (초, 예 5-10,20-25)", "maxLength": 512, "default": "", "x-workflow-input": { "enabled": true, "type": "string" } }
+    }
+  },
+  "binding_policy": { "workflow_inputs": "schema" },
+  "execution": {
+    "kind": "local", "executor": "video-photo-overlay", "revision": "video-photo-overlay.v1",
+    "provider": "local", "model_alias": "local.video-photo-overlay"
+  },
+  "editor": { "kind": "generic" },
+  "artifact_contract": {
+    "primary_type": "Video", "schema_id": "video.photo_overlay.v1",
+    "input_roles": { "media.video.v1": "background", "media.image.v1": "photo" },
+    "output_role": "composited_picture"
+  }
+}

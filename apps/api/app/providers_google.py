@@ -7,13 +7,14 @@ import hashlib
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from google import genai
 from google.genai import types
 
 from .google_service_account import google_credentials_from_env, google_project_from_env
+from .model_catalog import model_properties
 from .providers import MODEL_REGISTRY, ProviderSubmission, model_id_for_alias
 
 
@@ -153,6 +154,19 @@ class GoogleTextProvider(GoogleProviderBase):
 
 
 class GoogleImageProvider(GoogleProviderBase):
+    def __init__(self, config: GoogleProviderConfig | None = None, client: Any | None = None) -> None:
+        super().__init__(config, client)
+        self._global_client = client
+
+    def _image_client(self, location: str) -> Any:
+        if location == self.config.location or self.config.api_key:
+            return self.client
+        if location != "global":
+            raise GoogleProviderError("Unsupported image model location")
+        if self._global_client is None:
+            self._global_client = GoogleProviderBase(replace(self.config, location="global")).client
+        return self._global_client
+
     def generate(
         self,
         *,
@@ -166,23 +180,33 @@ class GoogleImageProvider(GoogleProviderBase):
         if not 1 <= candidate_count <= 4:
             raise GoogleProviderError("candidate_count must be between 1 and 4")
         exact_model = self.exact_model(logical_model)
+        properties = model_properties(logical_model)
+        if candidate_count > properties.get("max_candidates", 4):
+            raise GoogleProviderError(f"{exact_model} supports one image candidate per request")
+        if seed is not None and properties.get("supports_seed") is False:
+            raise GoogleProviderError(f"{exact_model} does not support seed. Clear the seed to continue.")
+        location = self.config.location if self.config.api_key else properties.get("vertex_location", self.config.location)
+        client = self._image_client(location)
         references = reference_images or []
         payload = {"model": exact_model, "prompt": prompt, "candidate_count": candidate_count, "aspect_ratio": aspect_ratio, "seed": seed, "reference_hashes": [hashlib.sha256(data).hexdigest() for data, _ in references]}
         digest = request_hash(logical_model, payload)
-        response = call_with_cost("google", "generate_content", self.client.models.generate_content, _cost_context=self.cost_context(),
+        response = call_with_cost("google", "generate_content", client.models.generate_content,
+            _cost_context={**self.cost_context(), "location": location},
             model=exact_model,
             contents=[prompt, *(types.Part.from_bytes(data=data, mime_type=mime_type) for data, mime_type in references)] if references else prompt,
             config=types.GenerateContentConfig(
                 candidate_count=candidate_count,
                 response_modalities=[types.Modality.TEXT, types.Modality.IMAGE],
                 image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
-                seed=seed,
+                **({"seed": seed} if seed is not None else {}),
             ),
         )
         generated: list[GeneratedBinary] = []
         for candidate in response.candidates or []:
+            if not candidate.content:
+                continue
             for part in candidate.content.parts or []:
-                if part.inline_data and part.inline_data.data:
+                if not getattr(part, "thought", False) and part.inline_data and part.inline_data.data:
                     generated.append(GeneratedBinary(part.inline_data.data, part.inline_data.mime_type or "image/png", exact_model, _request_id(digest)))
         if not generated:
             raise GoogleProviderError("Google image provider returned no image parts")

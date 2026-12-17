@@ -42,6 +42,7 @@
       "avatar.motion",
       "avatar.render",
       "video.avatar_overlay",
+      "video.photo_overlay",
       "prompt.extract_section",
       "prompt.combine",
       "prompt.reference_motion",

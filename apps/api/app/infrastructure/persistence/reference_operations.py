@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from ...contexts.references.application import (
     CreateReferenceSetCommand,
@@ -173,12 +173,62 @@ class LegacySqlAlchemyReferenceOperations:
     def list_references(self) -> list[dict[str, Any]]:
         return self._list_references()["items"]
 
-    def list_references_page(self, limit: int, offset: int, q: str = "", rights: str = "all", status: str = "all") -> dict[str, Any]:
-        return self._list_references(limit, offset, q, rights, status)
+    def list_references_page(
+        self,
+        limit: int,
+        offset: int,
+        q: str = "",
+        rights: str = "all",
+        status: str = "all",
+        creator: str = "",
+        collection: str = "",
+        analysis: str = "all",
+    ) -> dict[str, Any]:
+        return self._list_references(
+            limit, offset, q, rights, status, creator=creator, collection=collection, analysis=analysis
+        )
 
-    def _list_references(self, limit: int | None = None, offset: int = 0, q: str = "", rights: str = "all", status: str = "all") -> dict[str, Any]:
+    def _list_references(
+        self,
+        limit: int | None = None,
+        offset: int = 0,
+        q: str = "",
+        rights: str = "all",
+        status: str = "all",
+        creator: str = "",
+        collection: str = "",
+        analysis: str = "all",
+    ) -> dict[str, Any]:
         with self._session_factory() as db:
+            # Analysis runs and imports have separate lifecycles. Resolve the
+            # actual source (including older runs) before filtering or paging.
+            source = aliased(ArtifactRecord)
+            source_id = func.coalesce(
+                ArtifactRecord.metadata_json["source_artifact_id"].as_string(),
+                ArtifactRecord.input_artifact_ids[0].as_string(),
+            )
+            links = (
+                select(
+                    source.metadata_json["reference_id"].as_string().label("reference_id"),
+                    ArtifactRecord.id,
+                    ArtifactRecord.created_at,
+                )
+                .join_from(ArtifactRecord, source, source.id == source_id)
+                .where(ArtifactRecord.type == "ReferenceAnalysis")
+                .subquery()
+            )
+            group = func.coalesce(
+                ReferenceRecord.metadata_json["playlist_title"].as_string(),
+                ReferenceRecord.metadata_json["ingest_batch"].as_string(),
+            )
             statement = select(ReferenceRecord)
+            if creator:
+                statement = statement.where(ReferenceRecord.creator == creator)
+            if collection:
+                statement = statement.where(group == collection)
+            if analysis != "all":
+                linked = select(links.c.id).where(links.c.reference_id == ReferenceRecord.id).exists()
+                statement = statement.where(linked if analysis == "with" else ~linked)
             if q.strip():
                 statement = statement.where(func.lower(ReferenceRecord.title + " " + ReferenceRecord.creator).contains(q.strip().lower(), autoescape=True))
             if rights != "all":
@@ -198,14 +248,22 @@ class LegacySqlAlchemyReferenceOperations:
                 "processing": stats.get("processing", 0),
                 "approved": db.scalar(select(func.count()).select_from(ReferenceRecord).where(ReferenceRecord.allow_generation_input.is_(True))),
             }
-            thumbnails = db.scalars(
-                select(ArtifactRecord).where(ArtifactRecord.type == "Thumbnail", ArtifactRecord.metadata_json["reference_id"].as_string().in_([row.id for row in rows]))
-            ).all()
-            thumbnail_by_reference = {
-                str(artifact.metadata_json.get("reference_id")): artifact.id
-                for artifact in thumbnails
-                if artifact.metadata_json.get("reference_id")
-            }
+            ids = [row.id for row in rows]
+            runs: dict[str, list[dict[str, Any]]] = {}
+            for ref, result, created in db.execute(
+                select(links).where(links.c.reference_id.in_(ids))
+                .order_by(links.c.created_at.desc(), links.c.id.desc())
+            ):
+                runs.setdefault(ref, []).append({"id": result, "created_at": created})
+
+            media: dict[str, dict[str, str]] = {}
+            media_ref = ArtifactRecord.metadata_json["reference_id"].as_string()
+            for ref, kind, artifact in db.execute(
+                select(media_ref, ArtifactRecord.type, ArtifactRecord.id)
+                .where(ArtifactRecord.type.in_(["Thumbnail", "ProxyVideo", "ReferenceOriginal"]), media_ref.in_(ids))
+                .order_by(ArtifactRecord.created_at, ArtifactRecord.id)
+            ):
+                media.setdefault(ref, {})[kind] = artifact
             items = [
                 {
                     "id": row.id,
@@ -217,16 +275,25 @@ class LegacySqlAlchemyReferenceOperations:
                     "allow_generation_input": row.allow_generation_input,
                     "status": row.status,
                     "metadata": row.metadata_json,
+                    "analyses": runs.get(row.id, []),
+                    "preview_artifact_id": media.get(row.id, {}).get("ProxyVideo") or media.get(row.id, {}).get("ReferenceOriginal"),
                     "thumbnail_url": (
-                        artifact_content_url(thumbnail_by_reference[row.id])
-                        if row.id in thumbnail_by_reference
+                        artifact_content_url(media[row.id]["Thumbnail"])
+                        if "Thumbnail" in media.get(row.id, {})
                         else None
                     ),
                 }
                 for row in rows
             ]
 
-            return {"items": items, "total": total, "offset": offset, "limit": limit, "has_more": offset + len(items) < total, "summary": summary}
+            return {
+                "items": items, "total": total, "offset": offset, "limit": limit,
+                "has_more": offset + len(items) < total, "summary": summary,
+                "facets": {
+                    "creators": db.scalars(select(ReferenceRecord.creator).distinct().order_by(ReferenceRecord.creator)).all(),
+                    "collections": db.scalars(select(group).where(group.is_not(None)).distinct().order_by(group)).all(),
+                },
+            }
 
     def create_set(self, command: CreateReferenceSetCommand) -> dict[str, Any]:
         with self._session_factory() as db:

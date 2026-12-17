@@ -5,7 +5,7 @@ import os
 from typing import Any
 
 from ...providers import model_id_for_alias
-from ...providers_generation import LIVE_GENERATION_REVISION, get_google_generation_services
+from ...providers_generation import LIVE_GENERATION_REVISION, StudioCharacterGenerationError, get_google_generation_services
 from ...providers_openai import OPENAI_LIVE_REVISION, get_openai_generation_services
 from ..contracts import NodeArtifactWrite, NodeExecutionContext, NodeExecutionResult
 from .image_generation import IMAGE_MODEL_COSTS
@@ -35,7 +35,11 @@ class CharacterGenerationCapabilityExecutor:
             typed_inputs,
             expand_characters=False,
         )
-        references = [item for item in media if item.artifact_type == "Image"][:4 if "shot_style" in resolved_node_config else 3]
+        avatar = resolved_node_config.get("shot_style") == "avatar"
+        references = [item for item in media if item.artifact_type == "Image"]
+        if avatar and len(references) > 4:
+            raise StudioCharacterGenerationError("Select at most four reference images.")
+        references = references[:4 if "shot_style" in resolved_node_config else 3]
         name = str(resolved_node_config.get("character_name") or "Generated character").strip() or "Generated character"
         model_alias = context.model_alias
         common = {
@@ -46,14 +50,19 @@ class CharacterGenerationCapabilityExecutor:
             "aspect_ratio": str(resolved_node_config.get("aspect_ratio") or "9:16"),
             "reference_images": references,
         }
+        if avatar:
+            def report_view(index: int, count: int) -> None:
+                context.report_progress(5 + int((index - 1) * 90 / count), f"아바타 {index}/{count} 생성 중")
+            common["on_view"] = report_view
         if model_alias.startswith("google.image."):
             seed = resolved_node_config.get("seed")
             generated = get_google_generation_services().generate_character(
                 **common,
                 seed=int(seed) if seed is not None else None,
+                **({"shot_style": "avatar"} if avatar else {}),
             )
             provider = "google"
-            revision = LIVE_GENERATION_REVISION
+            revision = context.definition.execution.revision if avatar else LIVE_GENERATION_REVISION
         else:
             studio_options = {
                 key: resolved_node_config[key]
@@ -155,13 +164,14 @@ class CharacterGenerationCapabilityExecutor:
             output=output,
             output_artifact_ids=[character.id],
             provider_request_id=generated.provider_request_id,
-            cost_usd=IMAGE_MODEL_COSTS.get(model_alias, 0.0) * len(generated.images),
+            **({} if avatar else {"cost_usd": IMAGE_MODEL_COSTS.get(model_alias, 0.0) * len(generated.images)}),
             metadata={
                 "artifact_type": context.definition.artifact_contract.primary_type,
                 "schema_id": context.definition.artifact_contract.schema_id,
                 "input_artifact_ids": character_inputs,
                 "lineage_roles": character_roles,
-                "retryable": True,
+                "retryable": not avatar,
+                **({"cost_status": "provider_billed_unreported"} if avatar else {}),
                 "exact_model_id": exact_model_id,
             },
         )

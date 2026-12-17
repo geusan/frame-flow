@@ -4,6 +4,7 @@ import { migrateStoredGraph } from "../src/features/nodes/legacy-canvas-loader.t
 import { latestNodeTemplates } from "../src/features/nodes/contracts.ts";
 import { inputEdges, inputSlots, stepInputError, validateGraph, stepBusy } from "../src/lib/canvas-model.ts";
 import { canApplyExperiment } from "../src/features/nodes/experiment-restore.ts";
+import { executionError, runFailure } from "../src/features/nodes/execution-error.ts";
 import { acceptsInput, characterCount, configError, displayNumber, displayValue, fieldError, formatDuration, inactiveReason, inputBindingLabel, inputThumbnail, isCanvasPromptField, numericValue, videoUsage } from "../src/features/nodes/inspector-values.ts";
 
 const base = new URL("../../api/app/nodes/", import.meta.url);
@@ -108,4 +109,24 @@ assert.ok(canApplyExperiment(video, run, definitionFor(video.data)));
 for (const change of [{ status: "FAILED" }, { node_id: "other" }, { output: {} }, { output_artifact_ids: [] }, { output: { ...run.output, kind: "audio" } }]) {
   assert.equal(canApplyExperiment(video, { ...run, ...change }, definitionFor(video.data)), false);
 }
+const failedNode = { canvas_node_id: "target", node_key: "character.generate", status: "FAILED", error: "Studio character view 3/8 failed: Connection error." };
+const failedRun = {
+  status: "FAILED", graph: { nodes: [{ id: "target", data: { label: "Avatar reference set" } }] },
+  node_runs: [{ status: "SUCCEEDED", error: "old" }, { status: "FAILED" }, failedNode],
+};
+assert.deepEqual(runFailure(failedRun), { nodeId: "target", label: "Avatar reference set", message: "이미지 3/8 · OpenAI 연결 오류" });
+assert.equal(runFailure({ ...failedRun, status: "RUNNING" }).nodeId, "target");
+assert.equal(runFailure({ ...failedRun, status: "CANCELED" }), undefined);
+assert.equal(runFailure({ ...failedRun, status: "SUCCEEDED" }), undefined);
+assert.equal(runFailure({ status: "RUNNING", node_runs: [{ ...failedNode, status: "RUNNING" }] }), undefined);
+assert.match(runFailure({ status: "FAILED", node_runs: [] }).message, /기록되지/);
+assert.equal(executionError("Studio character view 3/8 failed: OpenAI 연결 오류 (응답 수신 실패)"), "이미지 3/8 · OpenAI 연결 오류 (응답 수신 실패)");
+assert.equal(executionError("Avatar view 2/8 failed: Request timed out."), "이미지 2/8 · 요청 시간 초과");
+assert.equal(executionError("  ", ["Worker started", "Image import failed"]), "Image import failed");
+assert.match(executionError(undefined, ["Worker started"]), /기록되지/);
+assert.equal(executionError("비디오에 음성 트랙이 없습니다."), "비디오에 음성 트랙이 없습니다.");
+assert.equal(executionError("Error code: 401 - {'error': {'message': 'secret'}}"), "인증 실패 (HTTP 401)");
+assert.equal(executionError("Error code: 400 - {'error': {'message': 'Invalid image size'}}"), "Invalid image size (HTTP 400)");
+assert.doesNotMatch(executionError("Failed https://example.invalid?key=secret token=secret Bearer secret\nsecret"), /secret/);
+assert.doesNotMatch(executionError('{"request":"secret"}'), /secret/);
 console.log(`Inspector checks passed across ${latest.length} current definitions.`);

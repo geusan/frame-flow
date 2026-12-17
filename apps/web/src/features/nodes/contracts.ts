@@ -15,6 +15,13 @@ export function legacyPortType(typeId: string, registry: NodePortTypeRegistryRec
   return type.legacy_type as PortType;
 }
 
+// The original story plan consumes three images. Studio and avatar plans consume four.
+// These are authoring hints for the existing executor, outside the frozen port schema.
+export function referenceImageLimit(definition: NodeDefinitionRecord) {
+  if (definition.artifact_contract.output_role !== "generated_character") return;
+  return definition.config_schema.properties.shot_style ? 4 : 3;
+}
+
 export function nodeTemplateFromDefinition(definition: NodeDefinitionRecord, registry: NodePortTypeRegistryRecord): NodeTemplate {
   const config = Object.fromEntries(Object.entries(definition.config_schema.properties).flatMap(([key, field]) => field.default === undefined ? [] : [[key, field.default]]));
   const inputTypes = definition.ports.inputs.map((port) => legacyPortType(port.type, registry));
@@ -52,7 +59,9 @@ export function nodeTemplateFromDefinition(definition: NodeDefinitionRecord, reg
       description: definition.display.description,
       icon: definition.display.icon as IconName,
       kind: definition.execution.kind === "source" ? "input" : definition.execution.kind === "provider" ? "generate" : definition.execution.kind === "human_gate" ? "review" : "logic",
-      inputPorts: definition.ports.inputs,
+      inputPorts: definition.ports.inputs.map((port) =>
+        port.multiple && definition.artifact_contract.input_roles[port.type] === "reference_image"
+          ? { ...port, referenceLimit: referenceImageLimit(definition) } : port),
       outputPorts: definition.ports.outputs.map((port) => ({ ...port, legacyType: legacyPortType(port.type, registry) })),
       inputTypes,
       requiredInputTypes,

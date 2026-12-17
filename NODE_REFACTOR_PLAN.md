@@ -6,6 +6,10 @@ Status: Core implementation complete; historical compatibility adapters retained
 
 ## 구현 상태
 
+2026-12-17 정지 사진 배치에 `video.photo_overlay@1`을 추가했다. 배경 영상을 기준으로
+원형 사진과 해설 사진을 전환한다. 기존 `video.avatar_overlay@1`과 오디오 결합 계약을
+유지한다. [초안 연결과 시간 구간](docs/portrait-narration.md)을 기록했다.
+
 2026-12-16 사진 아바타와 나레이션 작업에서 `audio.narrate@1`, `avatar.prepare@1`,
 `avatar.motion@1`, `avatar.render@1`, `video.avatar_overlay@1`을 등록했다.
 발음 시각이 포함된 음성, 인물 기준점, 동작, 상반신 영상, 화면 합성을 별도 결과로 유지한다.
@@ -813,3 +817,5 @@ Publish 후 Canvas는 잠그지 않는다. WorkflowVersion graph만 불변으로
 - 2026-09-30: `character.generate@2` adds an OpenAI-only studio Character plan, four original references plus a generated baseline, eight studio views, and Generic Inspector. V1 story scenes/digest remain unchanged. Manual Draft migration and warnings: `docs/studio-character-generation.md`.
 
 - 2026-12-14: Provider Model Registry is now DB-owned and initialized once from a versioned fixture. Model management and OpenAI discovery update selections and shared provider dispatch without a restart; Node manifests/digests and historical snapshots remain unchanged. OpenAI text/image prices are stored with the model catalog. See `docs/openai-model-catalog.md`.
+
+- 2026-12-17에 이미지 기반 아바타 세트를 Workflow 실행 계약 `character.generate@3`으로 추가했다. Registry의 공통 Character Executor와 Generic Inspector를 사용한다. 캐릭터 탭은 새 Draft를 작성하고 저장한 revision으로 실행한다. 자유 장면은 기존 `image.generate@1`을 사용한다. 이전 계약과의 차이 및 수동 Draft 교체 절차는 [아바타 생성 문서](docs/studio-character-generation.md#avatar-reference-set-v3)에 기록했다.

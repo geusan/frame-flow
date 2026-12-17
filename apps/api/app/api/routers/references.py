@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -64,9 +64,14 @@ def list_references_page(
     q: str = Query(default=""),
     rights: str = Query(default="all"),
     status: str = Query(default="all"),
+    creator: str = Query(default=""),
+    collection: str = Query(default=""),
+    analysis: Literal["all", "with", "without"] = "all",
     application: ReferenceApplication = Depends(get_reference_application),
 ) -> dict[str, Any]:
-    return application.list_references_page(limit, offset, q, rights, status)
+    return application.list_references_page(
+        limit, offset, q, rights, status, creator=creator, collection=collection, analysis=analysis
+    )
 
 
 @router.get("/references")

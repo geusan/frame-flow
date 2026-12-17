@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ....domain import ArtifactResponse
 from ..domain import BinaryContent, StoredContent
+from ..library_models import CollectionCreate, LibraryBatch, LibraryQuery, StackCreate
 
 if TYPE_CHECKING:
     from .ports import ArtifactOperations
@@ -16,6 +17,7 @@ class TrainCharacterLoraCommand:
     trigger_word: str
     steps: int
     learning_rate: float
+    image_artifact_ids: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,27 @@ class ArtifactApplication:
     def __init__(self, operations: "ArtifactOperations") -> None:
         self._operations = operations
 
+    def library_page(self, query: LibraryQuery) -> dict[str, Any]:
+        return self._operations.library_page(query)
+
+    def library_detail(self, artifact_id: str) -> dict[str, Any]:
+        return self._operations.library_detail(artifact_id)
+
+    def update_library(self, command: LibraryBatch) -> dict[str, Any]:
+        return self._operations.update_library(command)
+
+    def create_asset_stack(self, command: StackCreate) -> dict[str, Any]:
+        return self._operations.create_asset_stack(command)
+
+    def asset_collections(self) -> list[dict[str, Any]]:
+        return self._operations.asset_collections()
+
+    def create_asset_collection(self, command: CollectionCreate) -> dict[str, Any]:
+        return self._operations.create_asset_collection(command)
+
+    def delete_asset_collection(self, collection_id: str) -> None:
+        return self._operations.delete_asset_collection(collection_id)
+
     def list_artifacts_page(self, types: str, limit: int, offset: int, q: str = "") -> dict[str, Any]:
         return self._operations.list_artifacts_page(types, limit, offset, q)
 
@@ -63,6 +86,9 @@ class ArtifactApplication:
 
     def list_characters(self) -> list[dict[str, Any]]:
         return self._operations.list_characters()
+
+    def edit_character_library(self, character_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        return self._operations.edit_character_library(character_id, changes)
 
     def start_character_lora(self, command: TrainCharacterLoraCommand) -> dict[str, Any]:
         return self._operations.start_character_lora(command)

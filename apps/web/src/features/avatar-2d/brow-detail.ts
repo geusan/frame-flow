@@ -12,3 +12,20 @@ export function browCurve(points:FacePoints,neutral:FacePoints,side:BrowSide,det
  const u=Math.max(0,Math.min(1,t))*8,i=Math.min(7,Math.floor(u)),f=u-i,s=f*f*(3-2*f);
  return [base[0]+deltas[i][0]*(1-s)+deltas[i+1][0]*s,base[1]+deltas[i][1]*(1-s)+deltas[i+1][1]*s];
 }
+
+// One smooth stroke through all nine handles. Use shared tangents on either
+// side of each handle and flatten extrema to avoid overshooting the edit.
+export function browSpline(points:FacePoint[], move=true) {
+ const slope=points.map(([,y],i)=>{
+   if (!i) return points[1][1]-y;
+   if (i===points.length-1) return y-points[i-1][1];
+   const a=y-points[i-1][1],b=points[i+1][1]-y;
+   return a*b<=0 ? 0 : 2*a*b/(a+b);
+ });
+ let d=(move?"M":"L")+points[0].join(" ");
+ for(let i=1;i<points.length;i++){
+   const [x,y]=points[i-1],[x1,y1]=points[i],dx=(x1-x)/3;
+   d+="C"+[x+dx,y+slope[i-1]/3,x1-dx,y1-slope[i]/3,x1,y1].join(" ");
+ }
+ return d;
+}

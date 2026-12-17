@@ -129,6 +129,55 @@ class ArtifactRecord(Timestamped, Base):
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
+class AssetStackRecord(Timestamped, Base):
+    __tablename__ = "asset_library_stacks"
+    name: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(16), default="variants")
+
+
+class AssetLibraryRecord(Base):
+    """Mutable organization only; never changes an Artifact or its provenance."""
+    __tablename__ = "asset_library"
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    title: Mapped[str | None] = mapped_column(String(240))
+    role: Mapped[str | None] = mapped_column(String(24), index=True)
+    extent: Mapped[str | None] = mapped_column(String(24), index=True)
+    preferred: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    reviewed: Mapped[bool] = mapped_column(Boolean, default=False)
+    stack_id: Mapped[str | None] = mapped_column(ForeignKey("asset_library_stacks.id", ondelete="SET NULL"), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class AssetTagRecord(Base):
+    __tablename__ = "asset_library_tags"
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
+
+
+class AssetCollectionRecord(Timestamped, Base):
+    __tablename__ = "asset_library_collections"
+    name: Mapped[str] = mapped_column(String(120))
+    filters_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+
+
+class AssetCollectionMemberRecord(Base):
+    __tablename__ = "asset_library_collection_members"
+    collection_id: Mapped[str] = mapped_column(ForeignKey("asset_library_collections.id", ondelete="CASCADE"), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class CharacterLibraryRecord(Base):
+    __tablename__ = "character_library"
+    character_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"), index=True)
+    look_name: Mapped[str] = mapped_column(String(120), default="")
+    look_description: Mapped[str] = mapped_column(String(800), default="")
+    profile: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    cover_id: Mapped[str | None] = mapped_column(String(64))
+    pinned_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+
+
 class ArtifactEdgeRecord(Timestamped, Base):
     __tablename__ = "artifact_edges"
     __table_args__ = (

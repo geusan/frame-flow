@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Camera,
   CircleCheck,
@@ -17,9 +17,8 @@ import {
 } from "lucide-react";
 
 import { VideoPlayer, type VideoPlayerHandle } from "@/components/ui/video-player";
-import { LibraryPagination } from "@/components/shared/library-pagination";
-import { LIBRARY_PAGE_SIZE, useLibraryPage, useSelectedLibraryAsset } from "@/lib/use-library-page";
-import { SearchField } from "@/components/shared/search-field";
+import { useSelectedLibraryAsset } from "@/lib/use-library-page";
+import { AssetLibraryBrowser } from "@/components/assets/library-browser";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -372,47 +371,6 @@ function ImagePreviewDialog({ asset, onClose, onEdit }: { asset: ArtifactListIte
   </Dialog>;
 }
 
-function AssetCard({ asset, onInspect, onOpenVideo, onOpenImage }: { asset: ArtifactListItem; onInspect: () => void; onOpenVideo: () => void; onOpenImage: () => void }) {
-  const [videoDimensions, setVideoDimensions] = useState<{ width: number; height: number } | null>(null);
-  const [aspectRatio, setAspectRatio] = useState(16 / 10);
-  const duration = formatDuration(asset.duration_ms);
-  const galleryStyle = {
-    "--asset-ratio": aspectRatio,
-    "--asset-basis": `${aspectRatio * 260}px`,
-  } as CSSProperties;
-  const openAsset = () => { if (isVideo(asset)) onOpenVideo(); else onOpenImage(); };
-
-  return <article className={`asset-card ${isVideo(asset) ? "video" : "image"}`} style={galleryStyle}>
-    <div className={`asset-card-media ${isVideo(asset) ? "video" : "image"}`} role="button" tabIndex={0} aria-label={`${isVideo(asset) ? "Play" : "Preview"} ${asset.filename}`} onClick={openAsset} onKeyDown={(event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); openAsset(); } }}>
-      {isVideo(asset)
-        ? <VideoPlayer src={asset.url} mimeType={asset.content_type} title={asset.filename} controls={false} onMetadata={(metadata) => {
-            setVideoDimensions({ width: metadata.width, height: metadata.height });
-            if (metadata.width && metadata.height) setAspectRatio(metadata.width / metadata.height);
-          }} />
-        : <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="asset-card-image" src={asset.url} alt={asset.filename} loading="lazy" onLoad={(event) => {
-              if (event.currentTarget.naturalWidth && event.currentTarget.naturalHeight) setAspectRatio(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight);
-            }} />
-          </>}
-      {isVideo(asset) && <span className="asset-video-dialog-trigger"><Play size={20} fill="currentColor" /></span>}
-      <div className="asset-tile-top">
-        <span className="asset-kind-badge">{isVideo(asset) ? <Film size={11} /> : <ImageIcon size={11} />}{isVideo(asset) ? "Video" : "Image"}</span>
-        <span className="asset-tile-quick-actions">
-          {duration && <small>{duration}</small>}
-          <button type="button" onClick={(event) => { event.stopPropagation(); onInspect(); }} aria-label={`View lineage for ${asset.filename}`}><GitBranch size={13} /></button>
-          <button type="button" onClick={(event) => { event.stopPropagation(); window.open(asset.url, "_blank", "noopener,noreferrer"); }} aria-label={`Open ${asset.filename}`}><ExternalLink size={13} /></button>
-        </span>
-      </div>
-      <div className="asset-tile-info">
-        <strong title={asset.filename}>{asset.filename}</strong>
-        <span>{sourceLabel(asset.source)} · {formatBytes(asset.size_bytes)} · {new Date(asset.created_at).toLocaleDateString("ko-KR")}</span>
-        {isVideo(asset) && <span>Original {videoDimensions ? `${videoDimensions.width}×${videoDimensions.height}` : "ratio"} · Click to play</span>}
-      </div>
-    </div>
-  </article>;
-}
-
 export function AssetLibrary({
   tab,
   selectedAssetId,
@@ -428,46 +386,25 @@ export function AssetLibrary({
   onOpenImages?: () => void;
   onEditImage?: (artifactId: string) => void;
 }) {
-  const [query, setQuery] = useState("");
   const [capturedAsset, setCapturedAsset] = useState<CapturedFrameArtifact | null>(null);
   const [inspectedAsset, setInspectedAsset] = useState<ArtifactListItem | null>(null);
-
-  const fetchPage = useCallback((offset: number, signal: AbortSignal) => frameflowApi.artifactPage(tab === "images" ? ["Image"] : ["Video", "FinalVideo"], query, offset, LIBRARY_PAGE_SIZE, signal), [tab, query]);
-  const listing = useLibraryPage(JSON.stringify([tab, query]), fetchPage);
-  const { loading, reload: loadAssets } = listing;
-  const visibleAssets = listing.data?.items ?? [];
+  const [openedAsset, setOpenedAsset] = useState<ArtifactListItem | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const detail = useSelectedLibraryAsset(selectedAssetId);
-  const selectedAsset = visibleAssets.find((asset) => asset.id === selectedAssetId) ?? detail.asset;
-  const error = listing.error || detail.error;
+  const selectedAsset = openedAsset?.id === selectedAssetId ? openedAsset : detail.asset;
   const sceneSearchAsset = selectedAsset && isVideo(selectedAsset) ? selectedAsset : null;
   const previewedImage = selectedAsset?.type === "Image" ? selectedAsset : null;
 
-  const handleCaptured = useCallback((captured: CapturedFrameArtifact) => {
-    loadAssets();
+  const handleCaptured = (captured: CapturedFrameArtifact) => {
+    setRefreshKey((value) => value + 1);
     setCapturedAsset(captured);
-  }, [loadAssets]);
+  };
 
   return (
     <div className="view-page asset-page">
-      <div className="asset-toolbar asset-toolbar-simple">
-        <SearchField className="asset-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${tab}…`} />
-        <Button type="button" variant="secondary" onClick={() => void loadAssets()} disabled={loading}>
-          <RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh
-        </Button>
-      </div>
-
       {capturedAsset && <div className="asset-capture-notice"><CircleCheck size={16} /><span><strong>Frame saved as an image asset</strong><small>{capturedAsset.filename}</small></span>{onOpenImages && <button type="button" onClick={() => { onOpenImages(); setCapturedAsset(null); }}>View image</button>}<button type="button" className="close" onClick={() => setCapturedAsset(null)} aria-label="Dismiss capture notice">×</button></div>}
-
-      {error && <div className="asset-library-state error">{error}</div>}
-      {!error && loading && <div className="asset-library-state"><RefreshCw size={18} className="spin" /> Loading assets…</div>}
-      {!error && !loading && !visibleAssets.length && <div className="asset-library-state"><span className="asset-empty-icon">{tab === "images" ? <ImageIcon size={22} /> : <Film size={22} />}</span><strong>No {tab} found</strong><small>Canvas에서 파일을 업로드하거나 영상 URL을 붙여넣으면 여기에 표시됩니다.</small></div>}
-
-      {!error && !loading && visibleAssets.length > 0 && (
-        <div className="asset-grid">
-          {visibleAssets.map((asset) => <AssetCard asset={asset} onInspect={() => setInspectedAsset(asset)} onOpenVideo={() => onOpenAsset(asset.id)} onOpenImage={() => onOpenAsset(asset.id)} key={asset.id} />)}
-        </div>
-      )}
-      <LibraryPagination page={listing.page} total={listing.data?.total} loading={loading} onPageChange={listing.setPage} />
+      {detail.error && <div className="asset-library-state error">{detail.error}</div>}
+      <AssetLibraryBrowser key={tab} media={tab} refreshKey={refreshKey} onOpenAsset={(asset) => { setOpenedAsset(asset); onOpenAsset(asset.id); }} onInspect={setInspectedAsset} />
       {inspectedAsset && <AssetLineageDrawer asset={inspectedAsset} onClose={() => setInspectedAsset(null)} key={inspectedAsset.id} />}
       {sceneSearchAsset && <SceneSearchDialog asset={sceneSearchAsset} onClose={onCloseAsset} onCaptured={handleCaptured} key={sceneSearchAsset.id} />}
       {previewedImage && <ImagePreviewDialog asset={previewedImage} onClose={onCloseAsset} onEdit={onEditImage ? () => onEditImage(previewedImage.id) : undefined} key={previewedImage.id} />}

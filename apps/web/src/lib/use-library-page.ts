@@ -5,8 +5,8 @@ import { API_BASE, frameflowApi, type ArtifactListItem, type LibraryPage } from 
 
 export const LIBRARY_PAGE_SIZE = 24;
 
-export function useLibraryPage<T>(filterKey: string, fetchPage: (offset: number, signal: AbortSignal) => Promise<LibraryPage<T>>, autoRefresh = false) {
-  const [position, setPosition] = useState({ key: filterKey, page: 0 });
+export function useLibraryPage<T>(filterKey: string, fetchPage: (offset: number, signal: AbortSignal) => Promise<LibraryPage<T>>, autoRefresh = false, initialPage = 0) {
+  const [position, setPosition] = useState({ key: filterKey, page: initialPage });
   const [revision, setRevision] = useState(0);
   if (position.key !== filterKey) setPosition({ key: filterKey, page: 0 });
   const page = position.key === filterKey ? position.page : 0;

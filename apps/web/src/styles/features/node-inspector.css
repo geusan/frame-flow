@@ -8,7 +8,15 @@
 .node-inspector .inspector-heading { min-height: 46px; gap: 6px; padding: 8px 10px 0; border: 0; }
 .inspector-heading input { box-shadow: none; text-overflow: ellipsis; padding: 5px; font-size: 16px; font-weight: 700; border-color: transparent; }
 .inspector-heading input:hover { border-color: var(--line); }
+.inspector-node-id { display: flex; align-items: center; gap: 6px; padding: 0 10px 4px 15px; color: var(--ink-faint); font-size: 11px; }
+.inspector-node-id > span:first-child { flex-shrink: 0; }
+.inspector-node-id code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
 .node-inspector .inspector-status { padding: 0 15px 8px; }
+.inspector-failure {
+  flex: none; max-height: 25%; overflow-y: auto; padding: 10px 15px;
+  color: #9b2634; background: var(--red-soft); line-height: 1.5; word-break: keep-all;
+}
+.inspector-failure small { display: block; margin-top: 3px; font-size: var(--text-xs); }
 .inspector-status button, .port-row button, .disconnect-all, .track-fields button {
   display: inline-flex;
   align-items: center;

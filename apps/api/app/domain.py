@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
@@ -365,7 +365,40 @@ class FontProfileUpdateRequest(BaseModel):
     license_name: str | None = Field(default=None, max_length=160)
 
 
+CharacterMeasurement = Annotated[float, Field(strict=True, gt=0, le=9999, allow_inf_nan=False)]
+
+
+class CharacterProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    height_cm: CharacterMeasurement | None = None
+    weight_kg: CharacterMeasurement | None = None
+    shoulder_cm: CharacterMeasurement | None = None
+    chest_cm: CharacterMeasurement | None = None
+    waist_cm: CharacterMeasurement | None = None
+    hip_cm: CharacterMeasurement | None = None
+    build: str = Field(default="", max_length=500)
+    face: str = Field(default="", max_length=500)
+    skin: str = Field(default="", max_length=500)
+    features: str = Field(default="", max_length=500)
+    generation_notes: str = Field(default="", max_length=1000)
+    review_notes: str = Field(default="", max_length=1000)
+
+
+class CharacterLibraryPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    parent_id: str | None = Field(default=None, min_length=1, max_length=64)
+    look_name: str = Field(default="", max_length=120)
+    look_description: str = Field(default="", max_length=800)
+    profile: CharacterProfile = Field(default_factory=CharacterProfile)
+    profile_owner_id: str | None = Field(default=None, min_length=1, max_length=64)
+    cover_id: str | None = Field(default=None, min_length=1, max_length=64)
+    pinned_ids: list[str] = Field(default_factory=list, max_length=2)
+
+
 class CharacterLoraTrainRequest(BaseModel):
+    image_artifact_ids: list[str] | None = Field(default=None, min_length=4)
     trigger_word: str = Field(min_length=2, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
     steps: int = Field(default=1000, ge=500, le=3000)
     learning_rate: float = Field(default=0.00005, gt=0, le=0.01)

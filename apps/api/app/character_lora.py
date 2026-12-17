@@ -45,6 +45,7 @@ def start_character_lora_training(
     trigger_word: str,
     steps: int = 1000,
     learning_rate: float = 0.00005,
+    image_artifact_ids: list[str] | None = None,
     service: Any | None = None,
     dataset_store: Any | None = None,
 ) -> dict[str, Any]:
@@ -55,11 +56,19 @@ def start_character_lora_training(
     reference_ids = [str(value) for value in metadata.get("reference_image_artifact_ids") or []]
     generated_ids = [str(value) for value in metadata.get("image_artifact_ids") or []]
     image_ids = list(dict.fromkeys([*reference_ids, *generated_ids]))
+    if image_artifact_ids is not None:
+        selected = set(image_artifact_ids)
+        if len(selected) != len(image_artifact_ids) or not selected.issubset(image_ids):
+            raise ValueError("Select unique images from this character only")
+        # Keep the canonical order and role of each selected image.
+        image_ids = [image_id for image_id in image_ids if image_id in selected]
     roles = [str(value) for value in metadata.get("image_roles") or []]
     training_images: list[tuple[str, bytes, str]] = []
     for image_id in image_ids:
         image = db.get(ArtifactRecord, image_id)
         if not image or image.type != "Image":
+            if image_artifact_ids is not None:
+                raise ValueError("A selected training image is unavailable")
             continue
         storage = get_artifact_storage(image.uri, image.metadata_json)
         bucket, key = storage_location(image.uri, image.metadata_json)

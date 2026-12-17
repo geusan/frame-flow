@@ -1,19 +1,86 @@
 "use client";
-import {useState} from 'react';
-import {browControls,freshBrowDetail,type BrowSide} from './brow-detail';
-import {alignFaceFeatures} from './feature-alignment';
-import {characterEyes} from './eye-layout';
-import {solveFacePoints} from './face-rig';
-import type {useFaceRigController} from './face-rig-controller';
-import styles from './face-rig-panel.module.css';
-export function BrowDetailPanel({face}:{face:ReturnType<typeof useFaceRigController>}){
- const [side,setSide]=useState<BrowSide>('left'),[index,setIndex]=useState(4),p=face.browDetail[side][index];
- const rest=face.profile.poses.neutral.points,layout=characterEyes(rest,face.eyeAppearance.enabled?face.eyeAppearance.spacing:1),neutral=alignFaceFeatures(rest,rest,layout,face.featureAlignment),animated=alignFaceFeatures(rest,solveFacePoints(face.profile,face.telemetry.values),layout,face.featureAlignment);
- const points=browControls(animated,neutral,side,face.browDetail),cx=neutral[`${side}BrowMid`][0],cy=neutral[`${side}BrowMid`][1];
- const update=(key:'x'|'y'|'gain',value:number)=>face.setBrowDetail({...face.browDetail,[side]:face.browDetail[side].map((v,i)=>i===index?{...v,[key]:value}:v)});
- return <details open><summary>눈썹 정밀 제어점 · 좌우 각 9개</summary><p>1번은 안쪽, 5번은 중앙, 9번은 바깥쪽입니다. 각 점의 위치와 표정 반응 배율을 따로 조절합니다.</p><label>편집할 눈썹<select aria-label="정밀 눈썹 좌우" value={side} onChange={e=>setSide(e.target.value as BrowSide)}><option value="left">왼쪽 눈썹</option><option value="right">오른쪽 눈썹</option></select></label>
- <svg viewBox={`${cx-30} ${cy-18} 60 36`} aria-label="눈썹 9개 제어점" style={{width:'100%',background:'#f2e5d7',borderRadius:8}}><polyline points={points.map(p=>p.join(',')).join(' ')} fill="none" stroke="#795799" strokeWidth={.5}/>{points.map((p,i)=><g key={i}><circle role="button" tabIndex={0} aria-label={`눈썹 제어점 ${i+1}`} cx={p[0]} cy={p[1]} r={index===i?1.1:.7} fill={index===i?'#d6872d':'#795799'} onClick={()=>setIndex(i)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setIndex(i);}}}/><text x={p[0]} y={p[1]-2} textAnchor="middle" fontSize={2.3} fill="#604576">{i+1}</text></g>)}</svg>
- <label>제어점<select aria-label="눈썹 세부 제어점" value={index} onChange={e=>setIndex(Number(e.target.value))}>{Array.from({length:9},(_,i)=><option value={i} key={i}>{i+1}{i===0?' · 안쪽':i===4?' · 중앙':i===8?' · 바깥쪽':''}</option>)}</select></label>
- {([['x','좌우 위치',-1.5,1.5,.1],['y','상하 위치',-5,5,.1],['gain','표정 반응 배율',0,2,.05]] as const).map(([key,label,min,max,step])=><label key={key}>{label} · {p[key].toFixed(2)}<input aria-label={`눈썹 제어점 ${label}`} type="range" min={min} max={max} step={step} value={p[key]} onChange={e=>update(key,Number(e.target.value))}/></label>)}
- <div className={styles.actions}><button type="button" onClick={()=>face.setBrowDetail({...face.browDetail,[side]:face.browDetail[side].map((p,i)=>i===index?{x:0,y:0,gain:1}:p)})}>선택 점 초기화</button><button type="button" onClick={()=>face.setBrowDetail({...face.browDetail,[side]:freshBrowDetail()[side]})}>이 눈썹 초기화</button></div><p>양쪽 총 18개 제어점입니다. 얼굴 리그 저장으로 보관합니다. 추적 입력은 기존 눈썹 채널을 사용하며 점별 배율로 반응을 다르게 설정합니다.</p></details>;
+import { useRef, useState, type PointerEvent } from "react";
+import { browSpline, freshBrowDetail, type BrowControl, type BrowSide } from "./brow-detail";
+import type { EyePair } from "./eye-fit";
+import type { useFaceRigController } from "./face-rig-controller";
+import styles from "./face-rig-panel.module.css";
+
+type Drag = { id: number; index: number; start: DOMPoint; control: BrowControl };
+const snapped = (value:number,limit:number) => Math.max(-limit,Math.min(limit,Math.round(value*20)/20));
+const arrows: Record<string,number[]> = {
+  ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1],
+};
+
+export function BrowDetailPanel({face,eyes}:{face:ReturnType<typeof useFaceRigController>;eyes:EyePair}) {
+  const [side,setSide]=useState<BrowSide>("left"), [index,setIndex]=useState(4);
+  const drag=useRef<Drag|null>(null);
+  const svg=useRef<SVGSVGElement>(null);
+  const controls=face.browDetail[side], p=controls[index];
+  const {brow,curves}=eyes[side], placement=eyes.layout[side];
+  const [cx,cy]=eyes.neutral[`${side}BrowMid`];
+  const update=(i:number,patch:Partial<BrowControl>)=>face.setBrowDetail(prev=>({
+    ...prev,[side]:prev[side].map((v,j)=>j===i?{...v,...patch}:v),
+  }));
+  const local=(e:PointerEvent)=>{
+    const matrix=svg.current?.getScreenCTM();
+    return matrix && new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+  };
+  const position=(x:number,y:number)=>({x:snapped(x,1.5),y:snapped(y,5)});
+  const mirror=side==="right";
+  return <details open>
+    <summary>눈썹 정밀 제어점 · 좌우 각 9개</summary>
+    <p>1번은 눈썹 안쪽, 9번은 바깥쪽입니다. 눈꺼풀과의 간격을 보며 점을 끌거나 화살표 키로 0.05씩 조절하세요. Shift를 누르면 0.5씩 움직입니다.</p>
+    <label>편집할 눈썹<select aria-label="정밀 눈썹 좌우" value={side} onChange={e=>setSide(e.target.value as BrowSide)}>
+      <option value="left">왼쪽 눈썹</option><option value="right">오른쪽 눈썹</option>
+    </select></label>
+    <svg ref={svg} viewBox={`${cx-31} ${cy-21} 62 72`} aria-label="눈썹 9개 제어점"
+      className={styles.editor} style={{aspectRatio:"62/72",maxHeight:276,background:"#f2e5d7"}}
+      onPointerMove={e=>{
+        const d=drag.current;
+        if (!d || d.id!==e.pointerId) return;
+        const here=local(e);
+        if (here) update(d.index,position(d.control.x+here.x-d.start.x,d.control.y+here.y-d.start.y));
+      }}
+      onLostPointerCapture={()=>{drag.current=null;}}>
+      <g transform={`translate(${placement.x+(mirror?placement.width:0)} ${placement.y}) scale(${(mirror?-1:1)*placement.width/1000} ${placement.height/600})`}>
+        <path d={browSpline(curves.upper)+browSpline([...curves.lower].reverse(),false)+"Z"} fill="#fffaf5" stroke="#977567" strokeWidth={6}/>
+        <path d={browSpline(curves.upper)} fill="none" stroke="#504138" strokeWidth={22} strokeLinecap="round"/>
+      </g>
+      <path d={browSpline(brow)} fill="none" stroke="#795799" strokeWidth={.55}/>
+      {brow.map(([x,y],i)=><g key={i}>
+        <circle role="button" tabIndex={0} aria-label={`눈썹 제어점 ${i+1}`} aria-pressed={index===i}
+          cx={x} cy={y} r={index===i?1.55:1.15} fill={index===i?"#c6731c":"#795799"}
+          stroke="transparent" strokeWidth={1.8} paintOrder="stroke" onClick={()=>setIndex(i)}
+          onPointerDown={e=>{
+            const start=local(e);
+            if (!start || !e.isPrimary || e.button!==0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setIndex(i);
+            drag.current={id:e.pointerId,index:i,start,control:controls[i]};
+          }}
+          onKeyDown={e=>{
+            if(e.key==="Enter" || e.key===" "){ e.preventDefault();setIndex(i);return; }
+            const delta=arrows[e.key];
+            if(!delta)return;
+            e.preventDefault();setIndex(i);
+            const step=e.shiftKey ? .5 : .05;
+            update(i,position(controls[i].x+delta[0]*step,controls[i].y+delta[1]*step));
+          }}/>
+        <text x={x} y={y-2.75} textAnchor="middle" fontSize={2.8} fill="#604576" pointerEvents="none">{i+1}</text>
+      </g>)}
+    </svg>
+    <label>제어점<select aria-label="눈썹 세부 제어점" value={index} onChange={e=>setIndex(Number(e.target.value))}>
+      {controls.map((_,i)=><option value={i} key={i}>{i+1}{i===0?" · 안쪽":i===4?" · 중앙":i===8?" · 바깥쪽":""}</option>)}
+    </select></label>
+    {([["x","좌우 위치",-1.5,1.5],["y","상하 위치",-5,5],["gain","표정 반응 배율",0,2]] as const).map(([key,label,min,max])=>
+      <label key={key}>{label} · {p[key].toFixed(2)}
+        <input aria-label={`눈썹 제어점 ${label}`} type="range" min={min} max={max} step={.05} value={p[key]}
+          onChange={e=>update(index,{[key]:e.target.valueAsNumber})}/>
+      </label>)}
+    <div className={styles.actions}>
+      <button type="button" onClick={()=>update(index,{x:0,y:0,gain:1})}>선택 점 초기화</button>
+      <button type="button" onClick={()=>face.setBrowDetail({...face.browDetail,[side]:freshBrowDetail()[side]})}>이 눈썹 초기화</button>
+    </div>
+    <p>제어점은 모든 캐릭터에 공통으로 적용됩니다. 얼굴 리그 저장으로 보관하세요.</p>
+  </details>;
 }

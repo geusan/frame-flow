@@ -73,3 +73,33 @@ def test_page_validation_and_empty_results(client, path):
     assert page["items"] == [] and page["total"] == 0 and not page["has_more"]
     for params in ({"limit": 0}, {"limit": 101}, {"offset": -1}):
         assert client.get(path, params=params).status_code == 422
+
+
+def test_reference_results_are_linked_by_source_before_pagination(client):
+    with SessionLocal() as db:
+        for ref, creator, metadata in [
+            ("r1", "Rin", {"ingest_batch": "September"}),
+            ("r2", "Rina", {"playlist_title": "Basics"}),
+        ]:
+            db.add(ReferenceRecord(id=ref, canonical_url=f"https://example.com/{ref}", source_id=ref,
+                title="Same name", creator=creator, duration_ms=5000, rights_basis="analysis_only",
+                status="ready", metadata_json=metadata))
+        for key, kind, meta, inputs in [
+            ("source", "Video", {"reference_id": "r1"}, []),
+            ("original", "ReferenceOriginal", {"reference_id": "r1"}, []),
+            ("preview", "ProxyVideo", {"reference_id": "r1"}, []),
+            ("old", "ReferenceAnalysis", {}, ["original"]),
+            ("recent", "ReferenceAnalysis", {"source_artifact_id": "source"}, ["other"]),
+            ("unrelated", "ReferenceAnalysis", {}, ["missing"]),
+        ]:
+            db.add(ArtifactRecord(id=key, type=kind, uri=f"memory://test/{key}", sha256="a" * 64,
+                metadata_json=meta, input_artifact_ids=inputs,
+                created_at=datetime(2026, 1, 2 if key == "recent" else 1, tzinfo=timezone.utc)))
+        db.commit()
+    page = client.get("/references/page?analysis=with&limit=1&creator=Rin&collection=September").json()
+    assert page["total"] == 1
+    assert page["facets"] == {"creators": ["Rin", "Rina"], "collections": ["Basics", "September"]}
+    assert page["items"][0]["preview_artifact_id"] == "preview"
+    assert [item["id"] for item in page["items"][0]["analyses"]] == ["recent", "old"]
+    assert client.get("/references/page?analysis=without").json()["items"][0]["id"] == "r2"
+    assert client.get("/references/page?creator=Rin&collection=Basics").json()["total"] == 0

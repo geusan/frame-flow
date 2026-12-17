@@ -8,7 +8,7 @@ from typing import Any
 from ...media_preview import render_audio_wav, render_image_svg, render_video_mp4
 from ...motion_extraction import MOTION_TRACK_VERSION, extract_holistic_motion
 from ...providers import model_id_for_alias
-from ...providers_generation import character_shot_prompts
+from ...providers_generation import StudioCharacterGenerationError, character_shot_prompts
 from ...providers_localization import get_localization_services, get_speech_recognizer
 from ...reference_analysis import analyze_reference_video
 from ..contracts import NodeArtifactContent, NodeArtifactRef, NodeArtifactWrite, NodeExecutionContext, NodeExecutionResult
@@ -194,9 +194,16 @@ class FixtureProviderCapabilityExecutor:
         store = context.require_artifact_store()
         name = str(config.get("character_name") or "Generated character").strip() or "Generated character"
         shot_count = int(config.get("shot_count") or 6)
+        avatar = config.get("shot_style") == "avatar"
+        # Keep the legacy fixture schema on earlier contracts with existing snapshots.
+        schema_id = context.definition.artifact_contract.schema_id if avatar else "character.bundle.v1"
+        if avatar and list(input_roles.values()).count("reference_image") > 4:
+            raise StudioCharacterGenerationError("Select at most four reference images.")
         prompts = character_shot_prompts(context.prompt, shot_count, shot_style=str(config.get("shot_style") or "story"))
         images: list[tuple[NodeArtifactRef, str, str]] = []
         for index, (role, prompt) in enumerate(prompts):
+            if avatar:
+                context.report_progress(5 + int(index * 90 / len(prompts)), f"아바타 {index + 1}/{len(prompts)} 생성 중")
             content = render_image_svg(
                 prompt,
                 exact_model_id,
@@ -241,7 +248,7 @@ class FixtureProviderCapabilityExecutor:
         character = store.create(
             NodeArtifactWrite(
                 artifact_type="Character",
-                schema_id="character.bundle.v1",
+                schema_id=schema_id,
                 input_artifact_ids=character_inputs,
                 input_artifact_roles=character_roles,
                 metadata={
@@ -278,7 +285,7 @@ class FixtureProviderCapabilityExecutor:
             provider_request_id=f"local_{context.request_hash[:20]}",
             metadata={
                 "artifact_type": "Character",
-                "schema_id": "character.bundle.v1",
+                "schema_id": schema_id,
                 "input_artifact_ids": character_inputs,
                 "lineage_roles": character_roles,
                 "retryable": False,

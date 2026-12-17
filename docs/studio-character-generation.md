@@ -117,3 +117,34 @@ Both outputs and the earlier corrected selfie remain saved in Canvas. Prompt tra
 The user identified an implausibly deep center indentation in the ivory cardigan. The correction assumes a well-fitting everyday bra hidden beneath the opaque closed knit, preserves the established bust volume and outer torso silhouette, and changes only the garment surface: a gentle fabric bridge, shallow center transitions, a nearly straight button band, continuous cables and natural folds. This is a garment-support assumption for the generated scene, not a universal anatomical claim.
 
 Final output: art_10fbe202c92243c78b, same node character-outfit-knit-mic. Run canvasrun_072746bac7e44c9b9f and experiment exp_8e7cb143469c487db7 succeeded using OpenAI gpt-image-2; sole edit input art_9fd16daadf7648168b. The result was visually compared with the previous portrait: the deep central trench was removed and the button placket is straighter, while the character, full chest silhouette, microphone pose, framing and soft light remain consistent. Prior result remains immutable. Prompt/translation/blueprint, source snapshot and output: output/character-knit-drape-fix/.
+
+## Avatar reference set V3
+
+The Characters page creates a new editable Canvas and starts a run against its saved revision only after the user clicks Generate. A local file is uploaded as an Image artifact at that point. An existing image can be selected directly. Choosing an existing character supplies its cover and saved appearance criteria. The dialog stores the run, canvas and target IDs and creation mode in session storage for resuming progress in the same browser tab. Closing a running dialog leaves the run active.
+
+- Basic avatars accept one to four images in the creation dialog. Each file or library image becomes a separate Image source connected to the same `images` port on `character.generate@3`, in selection order. A separate prompt connects to `prompt`. One Character appears in the library when all eight images finish. The first view uses the original images. The remaining seven use the generated full-body view first, followed by the original references. The model receives instructions to preserve the original medium and identity.
+- Free scenes connect the same Image source to one to four independent prompts. Each prompt carries its image to an `image.generate@1` node with one output. Users can choose any finished image as the input to a new avatar draft. Each generation requires an explicit action.
+
+On the Canvas, drag an Image output to the spare `+` handle or use **이미지 노드 연결** to choose an existing node. Each direct connection gets a numbered handle. Removing one preserves the order of the remaining connections. Images arriving through the prompt are marked **프롬프트 경유** and count toward the same limit. Remove those links at the prompt. The numbered handles exist only in the editor. Saving preserves the original port keys and edge order.
+
+V3 is a Workflow execution contract. The Registry dispatches both Local and Temporal through the shared `character-generation` executor and snapshots revision `character-avatar.v3`, the definition digest, normalized config, provider and exact model. The Generic Inspector uses the manifest. Ordered inputs use `media.image.v1` and `prompt.text.v1`. The `artifact.character.v1` output stores a `character.v1` manifest with `reference_image` input lineage and `character_view` links to the generated `character.view.v1` images. Each provider call uses the common billing ledger. Missing charges remain unreported. Explicit provider failures stop the set without automatic retry. A partial failure may incur charges for the completed calls without creating a library entry.
+
+The canvas shows the failed step and the image number as soon as it receives the failure. Choose **상세 보기** for the error, cost status and execution log. The character dialog and workflow results show the same cause. For OpenAI image requests, the worker identifies connection failures from the underlying exception types when available. Older records that only say `Connection error.` cannot identify a more specific cause. Check the cost status before starting another run. A new run can incur charges for earlier views again.
+
+### Manual Draft upgrade
+
+| Setting | V1 | V2 | V3 |
+| --- | --- | --- | --- |
+| Shot plan | Story scenes | Studio photography | Avatar in the source medium |
+| Default view count | 6 | 8 | 8, with 4 and 6 available in the inspector |
+| Image provider | Google or OpenAI | OpenAI | Google or OpenAI, default `google.image.fast` |
+| Original references | Up to 3 | Up to 4 | Up to 4, extra inputs rejected |
+| OpenAI quality default | Medium | High | High |
+
+In an editable Draft, replace the old node with **Avatar reference set**, reconnect the original ports in order and check the model, name, prompt, aspect ratio, count and workflow bindings. Use the V3 `avatar` shot style and verify provider-specific options. Execution creates new artifacts and can incur new charges. Publish a new WorkflowVersion to use the updated graph. Existing saved versions, run snapshots, artifacts and V1/V2 definitions stay unchanged.
+
+### Image services in the character dialog
+
+Users select Google or OpenAI and then an image model. Both avatar and scene creation use the live model catalog and the chosen contract's model families. A saved alias stays pinned to its existing model. New choices group duplicate exact IDs within each provider, retain the existing configured default and exclude disabled entries. The dialog shows setup guidance if the chosen service has no active credentials. OpenAI image generation uses API key authentication. Switching the workspace to that method affects ChatGPT subscription routing.
+
+On 2026-12-17, the insert-only `google-nano-banana.v1` catalog seed added `google.image.nano-banana-3` and `google.image.nano-banana-2.1`. Both use the global Vertex endpoint with one candidate per request. These models reject explicit sampling seeds. Character generation makes one call per view and free scenes make one call per prompt. The cost ledger records the effective location and leaves unpriced usage unresolved. Other providers and model aliases retain their configured regions. See the Google model specifications for [Nano Banana 3](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3) and [Nano Banana 2.1](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-2-1).

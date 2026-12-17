@@ -1,0 +1,32 @@
+.box { font-size: 12px; margin: 15px 0; border-block: 1px solid #e6e3ed; padding: 14px 0; color: #474355; }
+.heading, .row, .value { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.heading { margin-bottom: 10px; font-size: 13px; }
+.heading span { font-size: 10px; color: #776e8a; }
+.row select { flex: 1; }
+.box .row button { flex-shrink: 0; }
+.poses { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: center; margin-top: 13px; }
+.pad { display: grid; grid-template-columns: repeat(3,1fr); gap: 4px; }
+.box .pad button { padding: 0; font-size: 18px; line-height: 1; height: 34px; color: #514e62; background: #f7f7fa; }
+.box .pad button[aria-pressed=true] { background: #7864c7; color: white; }
+.box .live { width: 100%; margin-top: 5px; }
+.value { color: #696478; font-size: 11px; line-height: 2; }
+.box output { font-variant-numeric: tabular-nums; color: #604ba0; font-weight: 600; }
+.box details { border-top: 1px solid #efedf3; padding: 0 2px; }
+.box details summary { color: #57516c; font-weight: 500; }
+.box p { margin: 8px 0 12px; color: #70766c; }
+.box details label { color: #60675d; }
+.box .save { margin-top: 8px; width: 100%; color: #63519c; border-color: #e0daec; background: #f8f6fc; }
+.box .file { position: relative; display: flex; align-items: center; padding: 7px; border: 1px solid #dedfd7; border-radius: 6px; background: #fafbf7; }
+.file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.box a { font-size: 11px; color: #6e57ae; text-decoration: underline; }
+.editor { width: 100%; aspect-ratio: 1; background: #ebe9e5; border-radius: 8px; touch-action: none; user-select: none; overflow: hidden; }
+.editor circle { cursor: grab; }
+.editor circle:focus { stroke: #f4ad1d; outline: none; }
+.fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.box input:not([type]) { width: 100%; border: 1px solid #dedfd7; border-radius: 4px; padding: 5px; }
+.box .fields label { display: flex; align-items: center; }
+.fields input { min-width: 0; width: 100%; }
+.parts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin-bottom: 10px; }
+.box .parts button { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; padding: 6px; background: #fbf4ed; color: #65534b; border-color: #ebdfd6; }
+.box .parts button:hover { border-color: #9683ca; }
+.parts svg { width: 100%; height: 36px; overflow: hidden; }

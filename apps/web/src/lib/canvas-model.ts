@@ -60,7 +60,7 @@ export interface StudioNodeContractData {
   description: string;
   icon: IconName;
   kind: NodeKind;
-  inputPorts?: Array<{ key: string; type: string; label: string; required?: boolean; multiple?: boolean }>;
+  inputPorts?: Array<{ key: string; type: string; label: string; required?: boolean; multiple?: boolean; referenceLimit?: number }>;
   outputPorts?: Array<{ key: string; type: string; label: string; legacyType: PortType }>;
   inputTypes?: PortType[];
   inputsRequired?: boolean;
@@ -202,6 +202,53 @@ export function inputEdges(node: StudioFlowNode, edges: Edge[], index: number) {
   return edges.filter((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, index));
 }
 
+function referenceImageIds(source: StudioFlowNode): string[] {
+  if (source.data.outputArtifactIds?.length) return source.data.outputArtifactIds;
+  return [String(source.data.config?.artifact_id || source.id)];
+}
+
+/** Follow the run's input order, including images carried by prompts. Keep display handles out of saved edges. */
+export function referenceInputs(node: StudioFlowNode, nodes: StudioFlowNode[], edges: Edge[]) {
+  const index = node.data.inputPorts?.findIndex((port, i) =>
+    port.multiple && node.data.inputTypes?.[i] === "Image" && (port.referenceLimit || node.data.outputType === "Prompt")) ?? -1;
+  const port = node.data.inputPorts?.[index];
+  if (!port) return;
+  const limit = port.referenceLimit;
+
+  const rows: { edge: Edge; source?: StudioFlowNode; handle?: string }[] = [];
+  const images = new Set<string>();
+  const visited = new Set<string>();
+  function visit(target: string) {
+    if (visited.has(target)) return;
+    visited.add(target);
+    for (const edge of edges) {
+      if (edge.target !== target) continue;
+      const source = nodes.find(item => item.id === edge.source);
+      const direct = target === node.id && inputPortMatches(node, edge.targetHandle, index);
+      if (direct || (target !== node.id && source?.data.outputType === "Image")) {
+        const ids = source ? referenceImageIds(source) : [edge.source];
+        if (!direct && ids.every(id => images.has(id))) continue;
+        ids.forEach(id => images.add(id));
+        rows.push({ edge, source, handle: direct ? `reference:${edge.id}` : undefined });
+      } else if (limit && source?.data.outputType === "Prompt") {
+        visit(source.id);
+      }
+    }
+  }
+  visit(node.id);
+  const error = limit && images.size > limit ? `프롬프트에 연결한 이미지를 포함해 참고 이미지는 최대 ${limit}장입니다.` : null;
+  return { index, key: port.key, limit, rows, images, error };
+}
+
+export type ReferenceInputs = NonNullable<ReturnType<typeof referenceInputs>>;
+
+export function canConnectReference(inputs: ReferenceInputs, source: StudioFlowNode) {
+  const ids = referenceImageIds(source);
+  return !inputs.rows.some(row => row.edge.source === source.id)
+    && ids.some(id => !inputs.images.has(id))
+    && (!inputs.limit || new Set([...inputs.images, ...ids]).size <= inputs.limit);
+}
+
 export function stepBusy(status: NodeStatus) {
   return ["RUNNING", "SUBMITTED", "QUEUED", "CLAIMED", "RETRY_WAIT"].includes(status);
 }
@@ -225,6 +272,8 @@ export function validateGraph(nodes: StudioFlowNode[], edges: Edge[], connection
   }
   for (const node of nodes) {
     const allInputs = node.data.inputTypes ?? [];
+    const referenceError = referenceInputs(node, nodes, edges)?.error;
+    if (referenceError) errors.push(`${node.data.label}: ${referenceError}`);
     if (node.data.key === "lora.image.generate" && !node.data.loraUrl?.trim()) {
       const characterIndex = allInputs.indexOf("Character");
       const hasCharacter = edges.some((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, characterIndex));
@@ -276,6 +325,9 @@ export function topologicalOrder(nodes: StudioFlowNode[], edges: Edge[]): string
 
 export function stepInputError(node: StudioFlowNode, nodes: StudioFlowNode[], edges: Edge[]): string | null {
   const allInputs = node.data.inputTypes ?? [];
+  const references = referenceInputs(node, nodes, edges);
+  if (references?.error) return references.error;
+  if (references?.limit && references.rows.some(row => row.source?.data.status !== "SUCCEEDED")) return "연결된 참고 이미지를 먼저 준비하세요.";
   if (node.data.key === "lora.image.generate" && !node.data.loraUrl?.trim()) {
     const characterIndex = allInputs.indexOf("Character");
     const characterEdge = edges.find((edge) => edge.target === node.id && inputPortMatches(node, edge.targetHandle, characterIndex));

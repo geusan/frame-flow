@@ -251,6 +251,7 @@ class SqlAlchemyAdministrationOperations:
                 if key == "google":
                     config = dict(setting.configuration or {}) if setting else {}
                     region = str(config.get("speech_location") or "us") if model.modality == "stt" else "global" if model.logical_alias in {"google.tts.latest", "google.video.omni.vertex"} else str(config.get("location") or "us-central1")
+                    region = (model.properties or {}).get("vertex_location", region)
                     configuration = config.get("project_id") or "Google Service Account is not configured"
                     if model.logical_alias == "google.video.omni":
                         continue  # Existing compatibility alias, hidden from new selections.

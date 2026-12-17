@@ -5,6 +5,7 @@ import os
 import re
 import wave
 from dataclasses import dataclass
+from typing import Callable
 
 from .nodes.contracts import NodeInputMedia
 from .providers_google import (
@@ -18,6 +19,11 @@ from .providers_google import (
 
 
 LIVE_GENERATION_REVISION = "google-live.v1"
+
+
+class StudioCharacterGenerationError(RuntimeError):
+    # Earlier views can already have incurred a charge. Retry only on a new explicit run.
+    retryable = False
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,15 @@ def character_shot_prompts(synopsis: str, count: int, *, shot_style: str = "stor
             "Change only the requested view and expression. Keep the camera level, perspective natural, and studio lighting consistent. "
             "No cafe, desk, street, outdoor scene, dramatic narrative, collage, duplicate person, labels, logo or watermark."
         )
+    elif shot_style == "avatar":
+        shots = STUDIO_CHARACTER_SHOTS
+        identity_lock = (
+            "Use the first reference as the character identity. Keep the same facial features, body proportions, "
+            "skin tone, hair, distinctive markings and original medium (including illustration or 3D). "
+            "Apply the requested styling consistently. Render only this one character on a neutral studio background "
+            "with even lighting, level camera and natural perspective. Change only the specified angle and expression. "
+            "Do not mirror asymmetric details. No contact sheet, duplicates, text, measurements or watermark."
+        )
     return [
         (role, f"Character identity specification:\n{synopsis.strip()}\n\nShot: {shot}.\n\n{identity_lock}")
         for role, shot in shots[:count]
@@ -135,25 +150,41 @@ class GoogleGenerationServices:
         aspect_ratio: str,
         seed: int | None,
         reference_images: list[InputMedia],
+        shot_style: str = "story",
+        on_view: Callable[[int, int], None] | None = None,
     ) -> CharacterGenerationResult:
-        references = reference_images[:3]
-        shots = character_shot_prompts(synopsis, shot_count)
+        avatar = shot_style == "avatar"
+        references = reference_images[:4 if avatar else 3]
+        shots = character_shot_prompts(synopsis, shot_count, shot_style=shot_style)
         generated_assets: list[CharacterImageAsset] = []
         canonical_reference: tuple[bytes, str] | None = ((references[0].data, references[0].content_type) if references else None)
         supporting_references = references[1:] if references else []
         request_id = ""
         for index, (role, shot_prompt) in enumerate(shots):
             current_references = [*([canonical_reference] if canonical_reference else []), *((item.data, item.content_type) for item in supporting_references)][:4]
-            generated = self.image.generate(
-                prompt=shot_prompt,
-                logical_model=logical_model,
-                candidate_count=1,
-                aspect_ratio=aspect_ratio,
-                seed=(seed + index) if seed is not None else None,
-                reference_images=current_references,
-            )[0]
+            if avatar:
+                current_references = [(item.data, item.content_type) for item in references]
+                if index and canonical_reference:
+                    current_references.insert(0, canonical_reference)
+                    shot_prompt += "\nThe first image is the approved full-body reference for this set. The remaining references must not override it."
+            try:
+                if on_view:
+                    on_view(index + 1, len(shots))
+                generated = self.image.generate(
+                    prompt=shot_prompt,
+                    logical_model=logical_model,
+                    candidate_count=1,
+                    aspect_ratio=aspect_ratio,
+                    seed=(seed + index) if seed is not None else None,
+                    reference_images=current_references,
+                )[0]
+            except Exception as exc:
+                if avatar:
+                    raise StudioCharacterGenerationError(f"Avatar view {index + 1}/{len(shots)} failed: {exc}") from exc
+                raise
             request_id = request_id or generated.provider_request_id
-            canonical_reference = canonical_reference or (generated.data, generated.mime_type)
+            if canonical_reference is None or (avatar and index == 0):
+                canonical_reference = (generated.data, generated.mime_type)
             extension = ".png" if "png" in generated.mime_type else ".jpg"
             generated_assets.append(CharacterImageAsset(generated.data, generated.mime_type, f"character-{index + 1:02d}-{role}{extension}", role, shot_prompt))
         return CharacterGenerationResult(

@@ -26,7 +26,7 @@ def test_fixture_loads_once_and_does_not_overwrite_database(client):
         db.refresh(row)
         assert not row.enabled and row.pricing == {"operator": "edited"}
         assert db.scalar(select(func.count()).select_from(ModelCatalogRecord)) == initial
-        assert set(db.scalars(select(ModelCatalogSeedRecord.key))) == {"initial-models.v1", "timed-narration.v1"}
+        assert set(db.scalars(select(ModelCatalogSeedRecord.key))) == {"initial-models.v1", "timed-narration.v1", "google-nano-banana.v1"}
         narration = db.get(ModelCatalogRecord, "elevenlabs.audio.narration")
         assert narration.exact_model_id == "eleven_multilingual_v2"
         assert narration.provider_key == "elevenlabs"
@@ -131,3 +131,27 @@ def test_image_editor_request_uses_registered_contract_and_input_lineage(client,
     assert sdk.images.last["image"][0][1].endswith(b"source")
     artifact = client.get(f"/artifacts/{run['output_artifact_ids'][0]}").json()
     assert artifact["input_artifact_ids"] == [uploaded["artifact_id"]]
+
+
+def test_google_image_catalog_upgrade_is_additive_and_reports_global_region(client):
+    latest = "google.image.nano-banana-3"
+    previous = "google.image.nano-banana-2.1"
+    with SessionLocal() as db:
+        db.delete(db.get(ModelCatalogSeedRecord, "google-nano-banana.v1"))
+        db.delete(db.get(ModelCatalogRecord, latest))
+        existing = db.get(ModelCatalogRecord, previous)
+        existing.enabled = False
+        existing.pricing = {"operator": "unchanged"}
+        db.commit()
+        ensure_model_catalog(db)
+        db.refresh(existing)
+        assert existing.enabled is False and existing.pricing == {"operator": "unchanged"}
+        assert db.get(ModelCatalogRecord, latest).exact_model_id == "gemini-nano-banana-3"
+        db.delete(db.get(ModelCatalogRecord, previous))
+        db.commit()
+        ensure_model_catalog(db)
+        assert db.get(ModelCatalogRecord, previous) is None
+    models = {row["logical_alias"]: row for row in client.get("/models").json()}
+    assert models[latest]["region"] == "global"
+    assert models[latest]["modality"] == "image"
+    assert models["google.image.fast"]["exact_model_id"] == "gemini-3.1-flash-image"

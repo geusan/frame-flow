@@ -114,4 +114,11 @@ assert.deepEqual(renderer.inputPorts.map(p => p.type),[rig.outputPorts[0].type,p
 assert.equal(overlay.inputPorts[1].type, renderer.outputPorts[0].type);
 assert.deepEqual(overlay.inputPorts.map(p => p.key), ['background', 'avatar']);
 assert.equal(overlay.outputPorts[0].type, 'media.video.v1');
+const photos = avatarContract('video.photo_overlay');
+assert.deepEqual(photos.inputPorts.map(p => [p.key, p.type]), [
+  ['background', 'media.video.v1'], ['badge', 'media.image.v1'], ['detail', 'media.image.v1'],
+]);
+assert.equal(photos.outputPorts[0].type, overlay.outputPorts[0].type);
+assert.equal(photos.config.upper_segments, '');
+assert.ok(workflowTargets([{id:'photos', data:photos}], definitions).some(t => t.path === '/config/upper_segments'));
 console.log('Avatar and narration contracts passed.');

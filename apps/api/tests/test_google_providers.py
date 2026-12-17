@@ -428,3 +428,50 @@ def test_gemini_format_extractor_parses_real_structured_contract():
     assert result.profile.core.duration["target_ms"] == 30_000
     assert result.profile.core.editing["cuts_per_10_seconds"] == 5.2
     assert result.exact_model_id == "gemini-3.1-pro-preview"
+
+
+@pytest.mark.parametrize("version", ["3", "2.1"])
+def test_nano_banana_image_endpoint_and_request(monkeypatch, version):
+    from app.providers_google import GoogleProviderError
+
+    clients, calls, costs = [], [], []
+
+    def create_client(**options):
+        def respond(**request):
+            calls.append((options["location"], request))
+            parts = [
+                SimpleNamespace(thought=True, inline_data=SimpleNamespace(data=b"hidden", mime_type="image/png")),
+                SimpleNamespace(thought=False, inline_data=SimpleNamespace(data=b"final", mime_type="image/png")),
+            ]
+            return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=parts))])
+        clients.append(options)
+        return SimpleNamespace(models=SimpleNamespace(generate_content=respond))
+
+    def billed(provider, operation, dispatch, *, _cost_context, **kwargs):
+        costs.append((provider, operation, _cost_context))
+        return dispatch(**kwargs)
+
+    monkeypatch.setattr("app.providers_google.genai.Client", create_client)
+    monkeypatch.setattr("app.providers_google.call_with_cost", billed)
+    image = GoogleImageProvider(GoogleProviderConfig(project="test-project", location="us-central1"))
+    alias = f"google.image.nano-banana-{version}"
+    for ratio in ("9:16", "4:5"):
+        result = image.generate(prompt="portrait", logical_model=alias, aspect_ratio=ratio,
+                                reference_images=[(b"front", "image/jpeg"), (b"original", "image/png")])
+        assert [item.data for item in result] == [b"final"]
+        location, request = calls[-1]
+        assert request["model"] == f"gemini-nano-banana-{version}" and location == "global"
+        assert costs[-1] == ("google", "generate_content", {"channel": "vertex", "location": "global"})
+        assert request["config"].candidate_count == 1
+        assert request["config"].image_config.aspect_ratio == ratio
+        assert "seed" not in request["config"].model_dump(exclude_none=True)
+        assert [p.inline_data.data for p in request["contents"][1:]] == [b"front", b"original"]
+    with pytest.raises(GoogleProviderError, match="seed"):
+        image.generate(prompt="portrait", logical_model=alias, seed=42)
+    with pytest.raises(GoogleProviderError, match="one image"):
+        image.generate(prompt="portrait", logical_model=alias, candidate_count=2)
+    assert len(calls) == len(costs) == 2
+    image.generate(prompt="portrait", logical_model="google.image.fast", seed=42)
+    assert calls[-1][0] == "us-central1" and calls[-1][1]["config"].seed == 42
+    assert [item["location"] for item in clients] == ["us-central1", "global"]
+    assert clients[-1]["http_options"].api_version == "v1"

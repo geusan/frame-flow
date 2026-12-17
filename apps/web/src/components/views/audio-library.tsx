@@ -1,14 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import { Download, ExternalLink, FileAudio, RefreshCw, Waves, X } from "lucide-react";
+import { useState } from "react";
+import { Download, ExternalLink, Waves, X } from "lucide-react";
 
-import { LibraryPagination } from "@/components/shared/library-pagination";
-import { LIBRARY_PAGE_SIZE, useLibraryPage, useSelectedLibraryAsset } from "@/lib/use-library-page";
-import { SearchField } from "@/components/shared/search-field";
+import { useSelectedLibraryAsset } from "@/lib/use-library-page";
+import { AssetLibraryBrowser } from "@/components/assets/library-browser";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { frameflowApi, type ArtifactListItem } from "@/lib/api";
+import type { ArtifactListItem } from "@/lib/api";
 import { maximizePlaybackVolume } from "@/lib/media";
 
 function formatBytes(value: number): string {
@@ -57,36 +56,13 @@ function AudioDetail({ asset, onClose }: { asset: ArtifactListItem; onClose: () 
 }
 
 export function AudioLibrary({ selectedAssetId, onOpenAsset, onCloseAsset }: { selectedAssetId?: string; onOpenAsset: (artifactId: string) => void; onCloseAsset: () => void }) {
-  const [query, setQuery] = useState("");
-
-  const fetchPage = useCallback((offset: number, signal: AbortSignal) => frameflowApi.artifactPage(["Audio"], query, offset, LIBRARY_PAGE_SIZE, signal), [query]);
-  const listing = useLibraryPage(query, fetchPage);
-  const { loading, reload: loadAssets } = listing;
-  const visibleAssets = listing.data?.items ?? [];
+  const [openedAsset, setOpenedAsset] = useState<ArtifactListItem | null>(null);
   const detail = useSelectedLibraryAsset(selectedAssetId);
-  const selectedAsset = visibleAssets.find((asset) => asset.id === selectedAssetId) ?? detail.asset;
-  const error = listing.error || detail.error;
+  const selectedAsset = openedAsset?.id === selectedAssetId ? openedAsset : detail.asset;
 
   return <div className="view-page asset-page audio-asset-page">
-    <div className="asset-toolbar asset-toolbar-simple">
-      <SearchField className="asset-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search audio…" />
-      <Button type="button" variant="secondary" onClick={() => void loadAssets()} disabled={loading}><RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh</Button>
-    </div>
-
-    {error && <div className="asset-library-state error">{error}</div>}
-    {!error && loading && <div className="asset-library-state"><RefreshCw size={18} className="spin" /> Loading audio…</div>}
-    {!error && !loading && !visibleAssets.length && <div className="asset-library-state"><span className="asset-empty-icon"><FileAudio size={22} /></span><strong>No audio found</strong><small>Reference Results에서 stem을 Audio에 추가하거나 Canvas에서 오디오 파일을 업로드하세요.</small></div>}
-
-    {!error && !loading && visibleAssets.length > 0 && <div className="audio-asset-grid">
-      {visibleAssets.map((asset) => <article className="audio-asset-card" key={asset.id}>
-        <button type="button" className="audio-asset-card-open" onClick={() => onOpenAsset(asset.id)} aria-label={`Open ${asset.filename}`}><span><FileAudio size={17} /></span><strong title={asset.filename}>{asset.filename}</strong><small>{sourceLabel(asset.source)}</small></button>
-        <Waveform />
-        <audio controls preload="none" src={asset.url} aria-label={`${asset.filename} preview`} onPlay={(event) => maximizePlaybackVolume(event.currentTarget)} />
-        <footer><span>{formatDuration(asset.duration_ms)} · {formatBytes(asset.size_bytes)}</span><time>{new Date(asset.created_at).toLocaleDateString("ko-KR")}</time></footer>
-      </article>)}
-    </div>}
-
-    <LibraryPagination page={listing.page} total={listing.data?.total} loading={loading} onPageChange={listing.setPage} />
+    {detail.error && <div className="asset-library-state error">{detail.error}</div>}
+    <AssetLibraryBrowser media="audio" onOpenAsset={(asset) => { setOpenedAsset(asset); onOpenAsset(asset.id); }} />
     {selectedAsset && <AudioDetail asset={selectedAsset} onClose={onCloseAsset} key={selectedAsset.id} />}
   </div>;
 }

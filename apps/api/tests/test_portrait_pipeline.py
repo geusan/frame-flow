@@ -182,6 +182,7 @@ def test_registry_defaults_port_types_and_fingerprints():
         ("avatar.motion", "head", 0.23),
         ("audio.narrate", "speed", 0.94),
         ("video.avatar_overlay", "diameter", 310),
+        ("video.photo_overlay", "upper_segments", "0.1-0.3"),
     ]:
         d = node_registry.get(key)
         cfg = node_registry.resolve_config(d, {})
@@ -196,6 +197,169 @@ def test_registry_defaults_port_types_and_fingerprints():
     with pytest.raises(PortraitInputError):
         execute("avatar.render", Store(), {})
     assert node_registry.get("video.change_voice").contract_version == 1
+
+
+def test_photo_overlay_rejects_invalid_inputs_and_marks_encoder_failures(monkeypatch):
+    from app.nodes.executors.portrait import photo
+
+    store = Store()
+    bg = store.add("Video", b"video")
+    png = io.BytesIO()
+    Image.new("RGB", (320, 320), "red").save(png, format="PNG")
+    still = store.add("Image", png.getvalue())
+    key = "video.photo_overlay"
+    with pytest.raises(ValueError):
+        node_registry.resolve_config(node_registry.get(key), {"badge_zoom": 0})
+    with pytest.raises(PortraitInputError) as error:
+        execute(key, store, {}, background=bg, badge=bg)
+    assert not error.value.retryable
+    with pytest.raises(PortraitInputError):
+        execute(key, store, {"x": 900}, background=bg, badge=still)
+    monkeypatch.setattr(
+        photo,
+        "probe_media",
+        lambda _: {"streams": [{"codec_type": "video", "duration": "1"}]},
+    )
+    with pytest.raises(PortraitInputError):
+        execute(key, store, {"upper_segments": "0-2"}, background=bg, badge=still)
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("encoder unavailable")
+
+    monkeypatch.setattr(photo, "run_media_command", unavailable)
+    with pytest.raises(photo.PortraitEngineError) as error:
+        execute(key, store, {}, background=bg, badge=still)
+    assert error.value.retryable and not store.writes
+
+
+@pytest.mark.parametrize("temporal", [False, True])
+def test_photo_overlay_dispatch_and_switch_frames(
+    client, tmp_path, monkeypatch, temporal
+):
+    monkeypatch.setattr(canvas_activities, "refresh_provider_environment", lambda: None)
+    monkeypatch.setattr(canvas_activities.activity, "heartbeat", lambda *_: None)
+    path = tmp_path / "plate.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=180x320:r=30:d=0.3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=0.3",
+            "-c:v",
+            "libx264",
+            str(path),
+        ],
+        check=True,
+    )
+    nodes, edges, roles = [], [], {}
+    for port, color in [("background", None), ("badge", "red"), ("detail", "blue")]:
+        if color:
+            buf = io.BytesIO()
+            Image.new("RGB", (320, 320), color).save(buf, format="PNG")
+            file = (port + ".png", buf.getvalue(), "image/png")
+        else:
+            file = (path.name, path.read_bytes(), "video/mp4")
+        upload = client.post("/artifacts/upload", files={"file": file})
+        assert upload.status_code == 201, upload.text
+        aid = upload.json()["artifact_id"]
+        roles[aid] = port
+        nodes.append(
+            {
+                "id": port,
+                "data": {
+                    "key": "asset.select",
+                    "contractVersion": 2,
+                    "outputArtifactIds": [aid],
+                    "config": {
+                        "artifact_id": aid,
+                        "artifact_type": "Image" if color else "Video",
+                    },
+                },
+            }
+        )
+        edges.append(
+            {
+                "id": "e-" + port,
+                "source": port,
+                "sourceHandle": "artifact",
+                "target": "photos",
+                "targetHandle": port,
+            }
+        )
+    nodes.append(
+        {
+            "id": "photos",
+            "data": {
+                "key": "video.photo_overlay",
+                "contractVersion": 1,
+                "config": {"upper_segments": "0.1-0.2", "layout": "뉴스 프레임"},
+            },
+        }
+    )
+    saved = client.post(
+        "/canvases",
+        json={
+            "name": "Still photos",
+            "document": canonicalize_canvas_document(nodes, edges),
+        },
+    ).json()
+    request = CanvasRunRequest(
+        canvas_id=saved["id"],
+        canvas_revision=saved["revision"],
+        target_node_id="photos",
+    )
+    with SessionLocal() as db:
+        run_id = create_canvas_run(db, request).id
+    if temporal:
+        result = asyncio.run(
+            canvas_activities.execute_canvas_node_activity(run_id, "photos")
+        )
+    else:
+        result = execute_canvas_node(run_id, "photos")
+    ref = result["artifact_ids"][0]
+    artifact = client.get(f"/artifacts/{ref}").json()
+    meta = artifact["metadata"]
+    assert artifact["schema_id"] == "video.photo_overlay.v1"
+    assert meta["input_artifact_roles"] == roles
+    assert (
+        meta["definition_digest"]
+        == node_registry.get("video.photo_overlay").definition_digest
+    )
+    assert meta["normalized_config"]["diameter"] == 396
+    assert meta["renderer_revision"].startswith("video-photo-overlay.v1+ffmpeg:")
+    assert execute_canvas_node(run_id, "photos")["artifact_ids"] == [ref]
+    output = tmp_path / "output.mp4"
+    output.write_bytes(client.get(f"/artifacts/{ref}/content").content)
+    assert len(probe_media(output)["streams"]) == 1
+    raw = subprocess.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(output),
+            "-vf",
+            "scale=270:480",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ]
+    )
+    frames = np.frombuffer(raw, np.uint8).reshape(9, 480, 270, 3)
+    detail = [False] * 3 + [True] * 3 + [False] * 3
+    assert (frames[:, 200, 135, 2] > 200).tolist() == detail
+    assert (frames[:, 408, 59, 0] < 50).tolist() == detail
+    assert frames[:, 120, 23].max() < 30  # Top credit.
+    assert frames[:, 448, 59].max() < 30  # Badge label.
 
 
 @pytest.mark.parametrize("temporal", [False, True])

@@ -101,6 +101,36 @@
       "pricing": {}
     },
     {
+      "logical_alias": "google.image.nano-banana-3",
+      "exact_model_id": "gemini-nano-banana-3",
+      "provider_key": "google",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 8,
+      "properties": {
+        "vertex_location": "global",
+        "supports_seed": false,
+        "max_candidates": 1
+      },
+      "pricing": {}
+    },
+    {
+      "logical_alias": "google.image.nano-banana-2.1",
+      "exact_model_id": "gemini-nano-banana-2.1",
+      "provider_key": "google",
+      "modality": "image",
+      "enabled": true,
+      "source": "fixture",
+      "sort_order": 9,
+      "properties": {
+        "vertex_location": "global",
+        "supports_seed": false,
+        "max_candidates": 1
+      },
+      "pricing": {}
+    },
+    {
       "logical_alias": "google.image.fast",
       "exact_model_id": "gemini-3.1-flash-image",
       "provider_key": "google",

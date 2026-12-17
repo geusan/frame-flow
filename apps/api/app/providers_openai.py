@@ -5,10 +5,13 @@ from .billing import call_with_cost
 import base64
 import hashlib
 import os
+import socket
+import ssl
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
-from openai import OpenAI
+import httpx
+from openai import APIConnectionError, APITimeoutError, OpenAI
 
 from .providers import OPENAI_MODEL_REGISTRY
 from .model_catalog import model_properties
@@ -16,6 +19,7 @@ from .providers_generation import (
     CharacterGenerationResult,
     CharacterImageAsset,
     InputMedia,
+    StudioCharacterGenerationError,
     character_shot_prompts,
 )
 
@@ -23,9 +27,33 @@ from .providers_generation import (
 OPENAI_LIVE_REVISION = "openai-live.v1"
 
 
-class StudioCharacterGenerationError(RuntimeError):
-    # A previous view may already have been billed; retry requires an explicit new run.
-    retryable = False
+def _connection_failure(error: APIConnectionError) -> str:
+    """Keep the transport cause without copying URLs, headers or request bodies."""
+    cause: BaseException | None = error
+    chain: list[BaseException] = []
+    while cause is not None and cause not in chain:
+        chain.append(cause)
+        cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
+    for kind, reason in (
+        (socket.gaierror, "DNS 조회 실패"),
+        (ssl.SSLCertVerificationError, "TLS 인증서 검증 실패"),
+        (ssl.SSLError, "TLS 통신 실패"),
+        (ConnectionRefusedError, "서버 연결 거부"),
+        (ConnectionResetError, "연결 재설정"),
+        (httpx.ConnectTimeout, "서버 연결 시간 초과"),
+        (httpx.ReadTimeout, "응답 대기 시간 초과"),
+        (httpx.WriteTimeout, "요청 전송 시간 초과"),
+        (httpx.PoolTimeout, "연결 풀 대기 시간 초과"),
+        ((APITimeoutError, TimeoutError, httpx.TimeoutException), "요청 시간 초과"),
+        (httpx.ProxyError, "프록시 연결 실패"),
+        (httpx.ConnectError, "서버 연결 실패"),
+        (httpx.WriteError, "요청 전송 실패"),
+        (httpx.ReadError, "응답 수신 실패"),
+        (httpx.RemoteProtocolError, "잘못되거나 불완전한 서버 응답"),
+    ):
+        if any(isinstance(item, kind) for item in chain):
+            return f"OpenAI 연결 오류 ({reason})"
+    return "OpenAI 연결 오류"
 
 
 @dataclass(frozen=True)
@@ -122,10 +150,13 @@ class OpenAIGenerationServices:
             "quality": quality,
             "output_format": "png",
         }
-        response = call_with_cost("openai", "images.edit", self.client.images.edit,
-            image=[(f"input-{index}.png", item.data, item.content_type) for index, item in enumerate(reference_images[:16], start=1)],
-            **common,
-        ) if reference_images else call_with_cost("openai", "images.generate", self.client.images.generate, **common)
+        try:
+            response = call_with_cost("openai", "images.edit", self.client.images.edit,
+                image=[(f"input-{index}.png", item.data, item.content_type) for index, item in enumerate(reference_images[:16], start=1)],
+                **common,
+            ) if reference_images else call_with_cost("openai", "images.generate", self.client.images.generate, **common)
+        except APIConnectionError as exc:
+            raise RuntimeError(_connection_failure(exc)) from exc
         images = [base64.b64decode(item.b64_json) for item in response.data if item.b64_json]
         if not images:
             raise RuntimeError("OpenAI Images API returned no image")
@@ -143,6 +174,7 @@ class OpenAIGenerationServices:
         quality: str,
         reference_images: list[InputMedia],
         shot_style: str = "story",
+        on_view: Callable[[int, int], None] | None = None,
     ) -> CharacterGenerationResult:
         shots = character_shot_prompts(synopsis, shot_count, shot_style=shot_style)
         generated_assets: list[CharacterImageAsset] = []
@@ -151,7 +183,7 @@ class OpenAIGenerationServices:
         request_id = ""
         for index, (role, shot_prompt) in enumerate(shots):
             image_inputs = [*([canonical] if canonical else []), *supporting_references][:4]
-            if shot_style == "studio":
+            if shot_style in {"studio", "avatar"}:
                 image_inputs = reference_images[:4] if index == 0 else [canonical, *reference_images[:4]]
                 if index:
                     shot_prompt += (
@@ -160,6 +192,8 @@ class OpenAIGenerationServices:
                         "The remaining images are the original inspiration references and must not override the baseline's face, hair or outfit."
                     )
             try:
+                if on_view:
+                    on_view(index + 1, len(shots))
                 images, current_request_id = self.generate_images(
                     logical_model=logical_model,
                     prompt=shot_prompt,
@@ -169,12 +203,12 @@ class OpenAIGenerationServices:
                     reference_images=image_inputs,
                 )
             except Exception as exc:
-                if shot_style == "studio":
+                if shot_style in {"studio", "avatar"}:
                     raise StudioCharacterGenerationError(f"Studio character view {index + 1}/{len(shots)} failed: {exc}") from exc
                 raise
             data = images[0]
             request_id = request_id or current_request_id
-            if canonical is None or (shot_style == "studio" and index == 0):
+            if canonical is None or (shot_style in {"studio", "avatar"} and index == 0):
                 canonical = InputMedia("generated-canonical", "Image", data, "image/png")
             generated_assets.append(CharacterImageAsset(data, "image/png", f"character-{index + 1:02d}-{role}.png", role, shot_prompt))
         return CharacterGenerationResult(

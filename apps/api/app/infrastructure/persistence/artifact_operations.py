@@ -35,7 +35,7 @@ from ...contexts.artifacts.domain import (
     CANVAS_ARTIFACT_MAX_BYTES,
     StoredContent,
 )
-from ...database import ArtifactRecord, SessionLocal
+from ...database import ArtifactRecord, CharacterLibraryRecord, SessionLocal
 from ...domain import FrameCaptureRequest, SceneSearchRequest
 from ...image_import import download_image_url
 from ...media_capture import MediaCaptureError, capture_video_frame
@@ -56,6 +56,20 @@ from ...storage import (
 )
 from ...video_downloaders import get_video_downloader
 from ...video_playback import ensure_video_playback_artifact
+from ...contexts.artifacts.library_models import CollectionCreate, LibraryBatch, LibraryQuery, StackCreate
+from .asset_library import SqlAlchemyAssetLibrary
+
+
+def _library_fields(entry: CharacterLibraryRecord | None, parent: CharacterLibraryRecord | None = None) -> dict[str, Any]:
+    owner = parent if entry and entry.parent_id else entry
+    return {
+        "parent_id": entry.parent_id if entry else None,
+        "look_name": entry.look_name if entry else "",
+        "look_description": entry.look_description if entry else "",
+        "profile": owner.profile if owner else {},
+        "cover_id": entry.cover_id if entry else None,
+        "pinned_ids": entry.pinned_ids if entry else [],
+    }
 
 
 class LegacySqlAlchemyArtifactOperations:
@@ -66,6 +80,28 @@ class LegacySqlAlchemyArtifactOperations:
         session_factory: Callable[[], Session] = SessionLocal,
     ) -> None:
         self._session_factory = session_factory
+        self._library = SqlAlchemyAssetLibrary(session_factory)
+
+    def library_page(self, query: LibraryQuery) -> dict[str, Any]:
+        return self._library.page(query)
+
+    def library_detail(self, artifact_id: str) -> dict[str, Any]:
+        return self._library.detail(artifact_id)
+
+    def update_library(self, command: LibraryBatch) -> dict[str, Any]:
+        return self._library.update(command)
+
+    def create_asset_stack(self, command: StackCreate) -> dict[str, Any]:
+        return self._library.create_stack(command)
+
+    def asset_collections(self) -> list[dict[str, Any]]:
+        return self._library.collections()
+
+    def create_asset_collection(self, command: CollectionCreate) -> dict[str, Any]:
+        return self._library.create_collection(command)
+
+    def delete_asset_collection(self, collection_id: str) -> None:
+        return self._library.delete_collection(collection_id)
 
     def list_artifacts(
         self,
@@ -145,8 +181,18 @@ class LegacySqlAlchemyArtifactOperations:
                 .where(ArtifactRecord.type == "Character")
                 .order_by(ArtifactRecord.created_at.desc())
             ).all()
+            entries = {entry.character_id: entry for entry in db.scalars(select(CharacterLibraryRecord))}
+            ids = {
+                image_id for row in rows
+                for key in ("image_artifact_ids", "reference_image_artifact_ids")
+                for image_id in (row.metadata_json.get(key) or [])
+            }
+            available = set(db.scalars(select(ArtifactRecord.id).where(
+                ArtifactRecord.id.in_(ids), ArtifactRecord.type == "Image"
+            )))
             result: list[dict[str, Any]] = []
             for row in rows:
+                entry = entries.get(row.id)
                 metadata = row.metadata_json or {}
                 image_ids = [
                     str(value) for value in metadata.get("image_artifact_ids") or []
@@ -163,10 +209,16 @@ class LegacySqlAlchemyArtifactOperations:
                         "url": artifact_content_url(artifact_id),
                     }
                     for index, artifact_id in enumerate(image_ids)
-                    if db.get(ArtifactRecord, artifact_id)
+                    if artifact_id in available
+                ]
+                references = [
+                    {"artifact_id": value, "role": "reference", "url": artifact_content_url(value)}
+                    for value in dict.fromkeys(metadata.get("reference_image_artifact_ids") or [])
+                    if value in available and value not in image_ids
                 ]
                 cover_id = str(
-                    metadata.get("cover_artifact_id")
+                    (entry.cover_id if entry else None)
+                    or metadata.get("cover_artifact_id")
                     or (image_ids[0] if image_ids else "")
                 )
                 result.append(
@@ -188,6 +240,8 @@ class LegacySqlAlchemyArtifactOperations:
                         ),
                         "image_count": len(images),
                         "images": images,
+                        "reference_images": references,
+                        "library": _library_fields(entry, entries.get(entry.parent_id) if entry and entry.parent_id else None),
                         "lora": {
                             "status": str(
                                 metadata.get("lora_status") or "UNTRAINED"
@@ -209,6 +263,73 @@ class LegacySqlAlchemyArtifactOperations:
                 )
             return result
 
+    def edit_character_library(self, character_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        with self._session_factory() as db:
+            # Serialize changes to either end of a link. A look cannot own another group.
+            parent_id = changes.get("parent_id")
+            ids = {character_id, parent_id} if parent_id else {character_id}
+            owner_id = changes.get("profile_owner_id") or character_id
+            if "profile" in changes:
+                ids.add(owner_id)
+            characters = {row.id: row for row in db.scalars(
+                select(ArtifactRecord).where(ArtifactRecord.id.in_(ids), ArtifactRecord.type == "Character")
+                .order_by(ArtifactRecord.id).with_for_update()
+            )}
+            if ids != characters.keys():
+                raise ArtifactNotFoundError("캐릭터를 찾을 수 없습니다.")
+            entry = db.get(CharacterLibraryRecord, character_id)
+            if entry is None:
+                entry = CharacterLibraryRecord(character_id=character_id)
+                db.add(entry)
+            if parent_id:
+                parent = db.get(CharacterLibraryRecord, parent_id)
+                has_looks = db.scalar(select(CharacterLibraryRecord.character_id)
+                                      .where(CharacterLibraryRecord.parent_id == character_id).limit(1))
+                if parent_id == character_id or (parent and parent.parent_id) or has_looks:
+                    raise ArtifactConflictError("이미 묶인 룩을 먼저 분리해 주세요.")
+            if "parent_id" in changes:
+                # Keep a standalone profile on unlink. A profile from before linking takes precedence.
+                if not parent_id and entry.parent_id and not entry.profile:
+                    previous = db.get(CharacterLibraryRecord, entry.parent_id)
+                    if previous:
+                        entry.profile = dict(previous.profile)
+                entry.parent_id = parent_id
+            if "profile" in changes:
+                # Store shared criteria and look-specific appearance in a single transaction.
+                if owner_id != (entry.parent_id or character_id):
+                    raise ArtifactConflictError("공유할 캐릭터가 변경되었습니다. 목록을 새로고침해 주세요.")
+                owner = entry if owner_id == character_id else db.get(CharacterLibraryRecord, owner_id)
+                if owner is None:
+                    owner = CharacterLibraryRecord(character_id=owner_id)
+                    db.add(owner)
+                owner.profile = {
+                    key: value for key, value in {**(owner.profile or {}), **changes["profile"]}.items()
+                    if value is not None and value != ""
+                }
+            if "look_description" in changes:
+                entry.look_description = changes["look_description"]
+            if "look_name" in changes:
+                entry.look_name = changes["look_name"]
+            if "cover_id" in changes:
+                entry.cover_id = changes["cover_id"]
+            pins = changes.get("pinned_ids", entry.pinned_ids or [])
+            selected = set(pins)
+            if len(selected) != len(pins):
+                raise ArtifactValidationError("같은 사진을 두 번 선택할 수 없습니다.")
+            if entry.cover_id:
+                selected.add(entry.cover_id)
+            allowed = characters[character_id].metadata_json.get("image_artifact_ids") or []
+            if selected and (not selected.issubset(allowed) or len(selected) != db.scalar(
+                select(func.count()).select_from(ArtifactRecord)
+                .where(ArtifactRecord.id.in_(selected), ArtifactRecord.type == "Image")
+            )):
+                raise ArtifactValidationError("이 캐릭터에 속한 사진만 선택할 수 있습니다.")
+            entry.pinned_ids = [value for value in pins if value != entry.cover_id]
+            db.flush()
+            result = _library_fields(entry, db.get(CharacterLibraryRecord, entry.parent_id) if entry.parent_id else None)
+            db.commit()
+            return result
+
     def start_character_lora(
         self,
         command: TrainCharacterLoraCommand,
@@ -221,6 +342,7 @@ class LegacySqlAlchemyArtifactOperations:
                     trigger_word=command.trigger_word,
                     steps=command.steps,
                     learning_rate=command.learning_rate,
+                    image_artifact_ids=command.image_artifact_ids,
                     service=get_fal_generation_services(),
                     dataset_store=get_r2_training_dataset_store(),
                 )

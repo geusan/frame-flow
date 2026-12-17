@@ -1,0 +1,6 @@
+{
+  "tool": "built-in image_gen",
+  "source": "sheet.png",
+  "prompt": "Edit this one transparent 3x3 turnaround head atlas as a matching sprite sheet for a SECOND, DIFFERENT original playable character in the same game. Match the exact cell grid, head scale, center positions, face shape, skin tone, subtle nose line, yaw, pitch and the precise angle in each cell. Preserve the featureless faces: absolutely no eyes, eyebrows or mouth; these will be drawn on a different layer. Change only the character design, across all nine heads. A stylish HUMAN with a smooth turquoise short bob, glossy petrol teal blue hair and mint highlights, side part exposing the forehead and space for eyes, curved neck-length waves with softly curled-out tips, and a small single coral red five-pointed star hair clip on the viewer's LEFT temple at all angles. NO animal ears, NO earrings, NO black hair. Cute anime cel-shaded illustration, same fine dark outlines. No body, neck, or shoulders, fully isolated floating heads, no shadow. A square 3x3 grid of nine equal size heads. Top row looks up left, up front, up right (chin raised 20 degrees). Middle row looks left, centered front, right. Bottom row down left, down front, down right (chin tucked 20 degrees). Each side view turns 30 degrees. No tilt or roll. No text. Transparent background.",
+  "transparent_background": true
+}

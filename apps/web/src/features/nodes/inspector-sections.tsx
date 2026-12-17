@@ -10,6 +10,7 @@ import { inputEdges, inputSlots, stepBusy, type StudioFlowNode } from "@/lib/can
 import { API_BASE, type ExperimentRun, type NodeDefinitionRecord } from "@/lib/api";
 import type { PortType } from "@/lib/types";
 import { canApplyExperiment } from "./experiment-restore";
+import { executionError } from "./execution-error";
 import { formatDuration, inputMediaKind, inputThumbnail, type Thumbnail } from "./inspector-values";
 import { InputThumbnail } from "./input-thumbnail";
 
@@ -113,6 +114,14 @@ function Elapsed({ since }: { since: string }) {
   return Number.isFinite(seconds) && seconds >= 0 ? <small>요청 후 {formatDuration(seconds * 1000)} 경과</small> : null;
 }
 
+export function NodeFailure({ node: { data } }: NodeProps) {
+  if (data.status !== "FAILED") return null;
+  return <div className="inspector-failure" role="alert">
+    <strong>{executionError(data.lastError, data.logs)}</strong>
+    {!!data.lastCostSummary?.unresolved_calls && <small>비용이 확정되지 않은 요청이 있습니다. 다시 실행하면 추가 비용이 발생할 수 있습니다.</small>}
+  </div>;
+}
+
 export function NodeResult({ node }: NodeProps) {
   const data = node.data;
   const busy = stepBusy(data.status);
@@ -121,9 +130,8 @@ export function NodeResult({ node }: NodeProps) {
   const ms = data.durationMs ?? (data.duration?.match(/^\d+ms$/) ? Number.parseInt(data.duration) : undefined);
   const hasRun = data.executable !== false && (ms !== undefined || data.lastCostSummary || data.lastRunAt || !!data.attemptCount);
   const title = data.executable === false && !busy && !failed ? undefined : data.output?.title || data.preview;
-  if (!hasRun && !failed && !title && !busy && data.status !== "CANCELED") return null;
+  if (!hasRun && !title && !busy && data.status !== "CANCELED") return null;
   return <section className="inspector-result">
-    {failed && <p role="alert">{data.lastError || data.logs?.at(-1) || "실행에 실패했습니다. 입력과 설정을 확인하세요."}</p>}
     {busy && <p role="status">{data.status === "RETRY_WAIT" ? "재시도 대기" : data.status === "RUNNING" ? "실행 중" : "실행 대기"}
       {data.runProgress != null && ` · ${data.runProgress}%`}</p>}
     {busy && data.lastRunAt && <Elapsed since={data.lastRunAt} />}
@@ -139,7 +147,7 @@ export function NodeResult({ node }: NodeProps) {
 
 function HistoryPreview({ run }: { run: ExperimentRun }) {
   const out = run.output;
-  if (run.status !== "SUCCEEDED" || !out?.kind) return <p>{run.error || "표시할 결과가 없습니다."}</p>;
+  if (run.status !== "SUCCEEDED" || !out?.kind) return <p>{run.error ? executionError(run.error) : "표시할 결과가 없습니다."}</p>;
   if (out.kind === "video" && out.url) return <video controls preload="metadata" src={out.url} />;
   if (out.kind === "audio" && out.url) return <audio controls preload="none" src={out.url} />;
   if (out.kind === "image" && (out.url || out.images?.[0]?.url)) {

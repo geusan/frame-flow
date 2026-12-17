@@ -1,7 +1,8 @@
 "use client";
 
 import { InspectorContext } from "@/features/nodes/inspector-field";
-import { InputConnections, NodeHistory, NodeResult } from "@/features/nodes/inspector-sections";
+import { executionError, runFailure } from "@/features/nodes/execution-error";
+import { InputConnections, NodeFailure, NodeHistory, NodeResult } from "@/features/nodes/inspector-sections";
 import { acceptsInput, configError } from "@/features/nodes/inspector-values";
 import { captionDocumentErrors, richCaptionDocumentFromSrt, richCaptionDocumentIsEmpty, type RichCaptionDocument } from "@/features/workflows/rich-caption";
 
@@ -63,6 +64,9 @@ import type { NodeStatus, PortType } from "@/lib/types";
 import {
   createNodeFromTemplate,
   canvasElementTemplates,
+  canConnectReference,
+  referenceInputs,
+  type ReferenceInputs,
   graphCost,
   stepBusy,
   inputPortMatches,
@@ -319,6 +323,19 @@ function invalidateDescendants(nodes: StudioFlowNode[], edges: Edge[], sourceId:
   } : node);
 }
 
+function refreshConnections(nodes: StudioFlowNode[], before: Edge[], after: Edge[]) {
+  let updated = nodes;
+  for (const node of nodes) {
+    if (node.data.status !== "SUCCEEDED" || !node.data.inputPorts?.some(port => port.referenceLimit)) continue;
+    const previous = referenceInputs(node, nodes, before);
+    const next = referenceInputs(node, nodes, after);
+    if (!previous || !next || [...previous.images].join("|") === [...next.images].join("|")) continue;
+    updated = invalidateDescendants(updated, after, node.id).map(item => item.id === node.id
+      ? { ...item, data: { ...item.data, status: "STALE" } } : item);
+  }
+  return refreshReadyStatuses(updated, after);
+}
+
 function promptOutputText(node: StudioFlowNode | undefined): string {
   if (!node) return "";
   if (node.data.output?.kind === "text" && node.data.output.text?.trim()) return node.data.output.text.trim();
@@ -415,6 +432,8 @@ export function GenerationCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onC
   return <ReactFlowProvider><EditableCanvas canvasId={canvasId} nodeDetailId={nodeDetailId} onOpenNodeDetail={onOpenNodeDetail} onCloseNodeDetail={onCloseNodeDetail} onBack={onBack} /></ReactFlowProvider>;
 }
 
+type CanvasToast = { tone: "success" | "error" | "info"; message: string; failure?: { label: string; nodeId?: string } };
+
 function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeDetail, onBack }: { canvasId: string; nodeDetailId?: string; onOpenNodeDetail: (nodeId: string) => void; onCloseNodeDetail: () => void; onBack: () => void }) {
   const [nodes, setNodes, applyNodeChanges] = useNodesState<StudioFlowNode>([]);
   const [edges, setEdges] = useEdgesState<Edge>([]);
@@ -441,7 +460,8 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   const [releaseNotes, setReleaseNotes] = useState("");
   const [publishError, setPublishError] = useState("");
   const [saveState, setSaveState] = useState<"Saved" | "Unsaved" | "Saving">("Saved");
-  const [toast, setToast] = useState<{ tone: "success" | "error" | "info"; message: string } | null>(null);
+  const [toast, setToast] = useState<CanvasToast | null>(null);
+  const [nodeIdCopy, setNodeIdCopy] = useState<{ id: string; status: "success" | "error" } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const reportFieldError = useCallback((id: string, error?: string) => {
     setFieldErrors((previous) => {
@@ -486,6 +506,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   const cancelRunRef = useRef(false);
   const canvasRunEventsRef = useRef<EventSource | null>(null);
   const waitingInputNodeRef = useRef<string | null>(null);
+  const reportedFailureRef = useRef<string | null>(null);
   const previousNodeDetailIdRef = useRef(nodeDetailId);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
@@ -630,11 +651,28 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
 
   useEffect(() => () => canvasRunEventsRef.current?.close(), []);
 
-  const notify = useCallback((message: string, tone: "success" | "error" | "info" = "info") => {
+  const notify = useCallback((message: string, tone: CanvasToast["tone"] = "info", failure?: CanvasToast["failure"]) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    setToast({ message, tone });
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+    setToast({ message, tone, failure });
+    if (!failure) toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
+
+  const copyNodeId = useCallback(async (nodeId: string) => {
+    try {
+      await navigator.clipboard.writeText(nodeId);
+      setNodeIdCopy({ id: nodeId, status: "success" });
+      notify("노드 ID를 복사했습니다.", "success");
+    } catch {
+      setNodeIdCopy({ id: nodeId, status: "error" });
+      notify("노드 ID를 복사하지 못했습니다. 노드 패널의 ID를 직접 복사해 주세요.", "error");
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    if (!nodeIdCopy) return;
+    const timer = window.setTimeout(() => setNodeIdCopy(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [nodeIdCopy]);
 
   useEffect(() => {
     let active = true;
@@ -693,7 +731,8 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   }, [canvasId, setEdges, setNodes]);
 
   useEffect(() => {
-    if (!loadedRef.current || !nodes.some((node) => node.data.executable !== false && node.data.status === "RUNNING")) return;
+    // While subscribed, the run snapshot owns the status. Experiment history may still point to a previous failure.
+    if (!loadedRef.current || activeCanvasRunId || !nodes.some((node) => node.data.executable !== false && node.data.status === "RUNNING")) return;
     let active = true;
     const refreshRunningExperiments = () => {
       void frameflowApi.listExperiments(canvasId, undefined, 100).then((experiments) => {
@@ -708,7 +747,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     const timer = window.setInterval(refreshRunningExperiments, 3000);
     refreshRunningExperiments();
     return () => { active = false; window.clearInterval(timer); };
-  }, [canvasId, nodeDefinitions, nodes, setNodes]);
+  }, [activeCanvasRunId, canvasId, nodeDefinitions, nodes, setNodes]);
 
   useEffect(() => {
     let active = true;
@@ -827,7 +866,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     if (removed.size) {
       const nextEdges = edgesRef.current.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target));
       setEdges(nextEdges);
-      setNodes((current) => refreshReadyStatuses(current, nextEdges));
+      setNodes((current) => refreshConnections(current, edgesRef.current, nextEdges));
       if (selectedNodeId && removed.has(selectedNodeId)) selectNode(null);
     }
   }, [applyNodeChanges, markUnsaved, pushHistory, selectNode, selectedNodeId, setEdges, setNodes]);
@@ -836,7 +875,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     if (changes.some((change) => change.type === "remove")) pushHistory();
     const next = applyEdgeChanges(changes, edgesRef.current);
     setEdges(next);
-    setNodes((current) => refreshReadyStatuses(current, next));
+    if (changes.some(change => change.type !== "select")) setNodes(current => refreshConnections(current, edgesRef.current, next));
     if (changes.some((change) => change.type !== "select")) markUnsaved();
   }, [markUnsaved, pushHistory, setEdges, setNodes]);
 
@@ -871,8 +910,13 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   const isValidConnection = useCallback((connection: Connection | Edge) => {
     if (!registryConnectionCompatible(connection, nodesRef.current)) return false;
     const targetPort = targetPortContract(connection, nodesRef.current, nodeDefinitions, portTypeRegistry);
-    if (targetPort?.multiple) return true;
     const target = nodesRef.current.find((node) => node.id === connection.target);
+    if (targetPort?.multiple && target) {
+      const references = referenceInputs(target, nodesRef.current, edgesRef.current);
+      if (references?.key !== targetPort.key) return true;
+      const source = nodesRef.current.find(node => node.id === connection.source);
+      return !!source && canConnectReference(references, source);
+    }
     const targetType = target?.data.inputTypes?.find((_, index) => inputPortMatches(target, connection.targetHandle, index));
     if (!targetPort && targetType && target?.data.multiInputTypes?.includes(targetType)) return true;
     return !edgesRef.current.some((edge) => edge.target === connection.target && (targetPort ? targetPortContract(edge, nodesRef.current, nodeDefinitions, portTypeRegistry)?.key === targetPort.key : edge.targetHandle === connection.targetHandle));
@@ -886,7 +930,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     pushHistory();
     const next = addEdge({ ...connection, id: `edge-${Date.now()}`, type: EDGE_TYPE, style: { stroke: "#a8aaa3", strokeWidth: 1.35 } }, edgesRef.current);
     setEdges(next);
-    setNodes((current) => refreshReadyStatuses(propagateConnectedPrompts(current, next, connection.source), next));
+    setNodes((current) => refreshConnections(propagateConnectedPrompts(current, next, connection.source), edgesRef.current, next));
     markUnsaved();
     notify("노드를 연결했습니다.", "success");
   }, [isValidConnection, markUnsaved, notify, pushHistory, setEdges, setNodes]);
@@ -1316,7 +1360,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       setNodes((current) => current.map((candidate) => candidate.id === nodeId ? { ...candidate, data: { ...candidate.data, status: "FAILED", lastError: message, runProgress: undefined, logs: [...(candidate.data.logs ?? []), `${new Date().toLocaleTimeString("ko-KR")} · ${message}`] } } : candidate));
       setExperimentHistoryError(message);
       markUnsaved();
-      notify(message, "error");
+      notify(executionError(message), "error", { nodeId, label: node.data.label });
       return false;
     }
   }, [activeCanvasRunId, canvasId, canvasName, graphRunning, markUnsaved, nodeDefinitions, notify, saveNow, setNodes, stepError]);
@@ -1428,6 +1472,12 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     } else if (!waitingApproval) {
       waitingInputNodeRef.current = null;
     }
+    // A parallel branch can fail before the whole run reaches a terminal state.
+    const failure = runFailure(run);
+    const failureId = failure ? `${run.id}/${failure.nodeId}/${failure.message}` : null;
+    if (failure && reportedFailureRef.current !== failureId) notify(failure.message, "error", failure);
+    if (!failure && reportedFailureRef.current) setToast(current => current?.failure ? null : current);
+    reportedFailureRef.current = failureId;
     if (["SUCCEEDED", "FAILED", "CANCELED"].includes(run.status)) {
       canvasRunEventsRef.current?.close();
       canvasRunEventsRef.current = null;
@@ -1447,8 +1497,10 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
           })
           .catch((error) => setExperimentHistoryError(error instanceof Error ? error.message : "Experiment history failed"));
       }
-      const scope = targetNodeId ? "Step" : "모든 Step";
-      notify(run.status === "SUCCEEDED" ? `Worker가 ${scope} 실행을 완료했습니다.` : run.status === "CANCELED" ? `Worker ${scope} 실행을 중단했습니다.` : `Worker ${scope} 실행이 실패했습니다.`, run.status === "SUCCEEDED" ? "success" : "error");
+      if (!failure) {
+        const scope = targetNodeId ? "Step" : "모든 Step";
+        notify(run.status === "SUCCEEDED" ? `Worker가 ${scope} 실행을 완료했습니다.` : `Worker ${scope} 실행을 중단했습니다.`, run.status === "SUCCEEDED" ? "success" : "error");
+      }
     } else {
       setGraphRunning(true);
     }
@@ -1484,10 +1536,10 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       return;
     }
     setCompileOpen(false);
+    setToast(null);
     setGraphRunning(true);
     setGraphProgress(0);
     cancelRunRef.current = false;
-    setNodes((current) => current.map((node) => node.data.executable === false ? node : { ...node, data: { ...node.data, status: "QUEUED" as NodeStatus, lastRunAt: new Date().toISOString(), runProgress: 0 } }));
     try {
       const saved = await saveNow();
       if (!saved) throw new Error("Canvas snapshot save failed");
@@ -1499,13 +1551,14 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       setActiveCanvasRunId(run.id);
       setSaveState("Unsaved");
       applyCanvasRunUpdate(run);
+      if (["SUCCEEDED", "FAILED", "CANCELED"].includes(run.status)) return;
       subscribeCanvasRun(run.id);
-      notify("Canvas Run을 Worker에 전달했습니다.", "success");
+      if (!runFailure(run)) notify("Canvas Run을 Worker에 전달했습니다.", "success");
     } catch (error) {
       setGraphRunning(false);
-      notify(error instanceof Error ? error.message : "Canvas Run 시작에 실패했습니다.", "error");
+      notify(executionError(error instanceof Error ? error.message : undefined), "error", { label: "워크플로우" });
     }
-  }, [applyCanvasRunUpdate, canvasId, canvasName, notify, graphErrors, saveNow, setNodes, subscribeCanvasRun]);
+  }, [applyCanvasRunUpdate, canvasId, canvasName, notify, graphErrors, saveNow, subscribeCanvasRun]);
 
   const stopGraph = async () => {
     cancelRunRef.current = true;
@@ -1734,13 +1787,39 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   const successfulCount = nodes.filter((node) => node.data.status === "SUCCEEDED").length;
   const nodeDetailOpen = Boolean(nodeDetailId && selectedNode?.id === nodeDetailId);
   const showInspector = Boolean(!nodeDetailId && inspectorOpen && selectedNode && !["utility.sticky", "utility.drawing"].includes(selectedNode.data.key));
+  const { referencePorts, displayEdges } = useMemo(() => {
+    const referencePorts = new Map<string, ReferenceInputs>();
+    const handles = new Map<string, string>();
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    for (const node of nodes) {
+      const inputs = referenceInputs(node, nodes, edges);
+      if (!inputs) continue;
+      referencePorts.set(node.id, inputs);
+      for (const { edge, handle } of inputs.rows) if (handle) handles.set(edge.id, handle);
+    }
+    // Project one handle per wire for React Flow only. History, validation and saves use the original edges.
+    const displayEdges = edges.map(edge => ({
+      ...edge, targetHandle: handles.get(edge.id) ?? edge.targetHandle,
+      animated: byId.get(edge.target)?.data.status === "RUNNING",
+      style: { stroke: byId.get(edge.source)?.data.status === "SUCCEEDED" ? "#6f68de" : "#a8aaa3", strokeWidth: 1.5 },
+    }));
+    return { referencePorts, displayEdges };
+  }, [nodes, edges]);
   const nodeActions = useMemo<NodeActions>(() => ({
+    referencePorts,
+    referenceChoices: (target, targetHandle) => nodes.flatMap(source => {
+      const connection = { source: source.id, sourceHandle: "output", target, targetHandle };
+      return source.data.outputType === "Image" && isValidConnection(connection)
+        ? [{ source, connect: () => onConnect(connection) }] : [];
+    }),
+    disconnectReference: (target, index, edgeId) => disconnectInput(target, "Image", index, edgeId),
     canRun: (id) => {
       const item = nodes.find((candidate) => candidate.id === id);
       return !!item && !graphRunning && !stepBusy(item.data.status) && !(item.data.status === "WAITING_INPUT" && activeCanvasRunId) && !stepError(item, nodes, edges);
     },
     runStep: (nodeId) => void runStep(nodeId),
     openNodeDetails: (nodeId) => { selectNode(nodeId); setInspectorOpen(false); onOpenNodeDetail(nodeId); },
+    copyNodeId: (nodeId) => void copyNodeId(nodeId),
     updateConfig: updateNodeConfig,
     updateStickyColor,
     openDrawingEditor: setDrawingNodeId,
@@ -1756,7 +1835,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     beginSpaceHold,
     assetOptions,
     characterOptions,
-  }), [activeCanvasRunId, graphRunning, stepError, assetOptions, beginSpaceHold, characterOptions, edges, importNodeAssetUrl, nodes, onOpenNodeDetail, runStep, selectNode, selectStoredAsset, selectStoredCharacter, setInspectorOpen, updateNodeConfig, updateStickyColor, uploadNodeAsset]);
+  }), [activeCanvasRunId, graphRunning, stepError, assetOptions, beginSpaceHold, characterOptions, copyNodeId, edges, importNodeAssetUrl, nodes, onOpenNodeDetail, runStep, selectNode, selectStoredAsset, selectStoredCharacter, setInspectorOpen, updateNodeConfig, updateStickyColor, uploadNodeAsset, referencePorts, isValidConnection, onConnect, disconnectInput]);
 
   return (
     <div className={`canvas-shell ${paletteOpen ? "" : "palette-hidden"} ${showInspector ? "with-inspector" : ""}`}>
@@ -1801,7 +1880,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       <div className="flow-stage" ref={flowStageRef} onMouseMove={(event) => { lastCanvasPointerRef.current = { x: event.clientX, y: event.clientY }; }}>
         <NodeActionsContext.Provider value={nodeActions}><ReactFlow
           nodes={nodes}
-          edges={edges.map((edge) => ({ ...edge, animated: !!nodes.find((node) => node.id === edge.target && node.data.status === "RUNNING"), style: { stroke: nodes.find((node) => node.id === edge.source)?.data.status === "SUCCEEDED" ? "#6f68de" : "#a8aaa3", strokeWidth: 1.5 } }))}
+          edges={displayEdges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onNodesChange={handleNodesChange}
@@ -1849,10 +1928,19 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
             <Input aria-label="노드 이름" title={selectedNode.data.label} value={selectedNode.data.label} onChange={(event) => updateSelectedData({ label: event.target.value })} />
             <Button variant="ghost" size="icon-sm" type="button" onClick={nodeDetailOpen ? closeNodeDetail : () => setInspectorOpen(false)} aria-label="Close node inspector"><PanelRightClose size={16} /></Button>
           </div>
+          <div className="inspector-node-id">
+            <span>Node ID</span>
+            <code title={selectedNode.id}>{selectedNode.id}</code>
+            <Button variant="ghost" size="icon-sm" type="button" title="Copy Node ID" aria-label="Copy Node ID" onClick={() => void copyNodeId(selectedNode.id)}>
+              {nodeIdCopy?.id === selectedNode.id && nodeIdCopy.status === "success" ? <CircleCheck size={14} /> : <Copy size={14} />}
+            </Button>
+            <span className="sr-only" role="status">{nodeIdCopy?.id === selectedNode.id ? nodeIdCopy.status === "success" ? "노드 ID를 복사했습니다." : "복사하지 못했습니다. ID를 직접 복사해 주세요." : ""}</span>
+          </div>
           <div className="inspector-status">
             <CanvasNodeStatus data={selectedNode.data} />
             {!nodeDetailOpen && <button type="button" onClick={() => nodeActions.openNodeDetails(selectedNode.id)}>상세 보기 <ChevronRight size={13} /></button>}
           </div>
+          <NodeFailure node={selectedNode} />
           <div className="inspector-content">
             <NodeResult node={selectedNode} />
             <InputConnections node={selectedNode} nodes={nodes} edges={edges} selectSource={selectInputSource} disconnect={disconnectInput} locked={locked} />
@@ -1901,7 +1989,15 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       {!inspectorOpen && selectedNode && !["utility.sticky", "utility.drawing"].includes(selectedNode.data.key) && <button className="open-inspector" type="button" onClick={() => setInspectorOpen(true)}><ChevronRight size={16} /></button>}
 
       {graphRunning && <div className="run-progress-toast running"><span className="run-pulse"><i /></span><span><strong>Workflow is running</strong><small>{graphProgress}% · {successfulCount}/{nodes.length} steps · ${cost.toFixed(2)}</small></span><div className="toast-progress"><i style={{ width: `${graphProgress}%` }} /></div></div>}
-      {toast && <div className={`canvas-toast toast-${toast.tone}`}>{toast.tone === "success" ? <CircleCheck size={16} /> : toast.tone === "error" ? <CircleAlert size={16} /> : <Sparkles size={16} />}<span>{toast.message}</span></div>}
+      {toast?.failure ? <div className="canvas-toast toast-error canvas-failure" role="alert">
+        <CircleAlert size={18} aria-hidden />
+        <div><strong>{toast.failure.label} 실행 실패</strong><span>{toast.message}</span></div>
+        {nodes.some(node => node.id === toast.failure?.nodeId) && <button type="button" onClick={() => {
+          if (toast.failure?.nodeId) nodeActions.openNodeDetails(toast.failure.nodeId);
+          setToast(null);
+        }}>상세 보기</button>}
+        <button type="button" aria-label="실행 오류 닫기" onClick={() => setToast(null)}><X size={16} /></button>
+      </div> : toast && <div className={`canvas-toast toast-${toast.tone}`}>{toast.tone === "success" ? <CircleCheck size={16} /> : toast.tone === "error" ? <CircleAlert size={16} /> : <Sparkles size={16} />}<span>{toast.message}</span></div>}
 
       <div className="canvas-bottom-toolbar">
         <button className={interactionMode === "select" ? "active" : ""} type="button" onClick={() => setInteractionMode("select")} title="Select"><MousePointer2 size={17} /></button>

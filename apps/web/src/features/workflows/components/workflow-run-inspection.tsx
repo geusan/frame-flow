@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { API_BASE, type ArtifactListItem, type CanvasRunRecord, type WorkflowVersionRecord } from "@/lib/api";
 import { runStatusLabel, workflowRunInputs } from "../run-model";
+import { executionError } from "@/features/nodes/execution-error";
 import { WorkflowRunResults } from "./workflow-run-results";
 
 function InputImage({ url, label, onPreview }: { url: string; label: string; onPreview: () => void }) {
@@ -42,7 +43,7 @@ export function WorkflowRunInspection({ run, version, assets }: { run: CanvasRun
       <summary>단계별 실행 상태와 로그</summary>
       <ol className="workflow-node-progress">{run.node_runs.map((node) => {
         const ui = version?.graph.nodes.find((item) => item.id === node.canvas_node_id)?.ui as { label?: string } | undefined;
-        return <li key={node.id}><div><strong>{ui?.label ?? node.node_key}</strong><span>{runStatusLabel(node.status)}</span></div>{node.error && <p className="workflow-inline-error">{node.error}</p>}{node.logs.length > 0 && <details><summary>실행 로그</summary><ul>{node.logs.map((log, index) => <li key={index}>{log}</li>)}</ul></details>}</li>;
+        return <li key={node.id}><div><strong>{ui?.label ?? node.node_key}</strong><span>{runStatusLabel(node.status)}</span></div>{node.error && <p className="workflow-inline-error">{executionError(node.error)}</p>}{node.logs.length > 0 && <details><summary>실행 로그</summary><ul>{node.logs.map((log, index) => <li key={index}>{log}</li>)}</ul></details>}</li>;
       })}</ol>
     </details>
     <Dialog open={Boolean(preview)} onOpenChange={(open) => { if (!open) setPreview(undefined); }}><DialogContent className="workflow-reference-dialog" showCloseButton><DialogTitle>{preview?.label} · 입력 원본</DialogTitle><DialogDescription>선택한 실행에 사용한 원본 이미지입니다.</DialogDescription>{preview && <div className="workflow-reference-preview"><Image src={preview.url} alt={preview.label} fill unoptimized className="workflow-contained-image" /></div>}</DialogContent></Dialog>

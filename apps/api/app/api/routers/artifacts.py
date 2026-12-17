@@ -28,6 +28,7 @@ from ...contexts.artifacts.domain import (
 from ...domain import (
     ArtifactResponse,
     ArtifactUrlImportRequest,
+    CharacterLibraryPatch,
     CharacterLoraTrainRequest,
     FrameCaptureRequest,
     ImageEditDocument,
@@ -35,6 +36,7 @@ from ...domain import (
     SignedUrlRequest,
 )
 from ..dependencies import get_artifact_application
+from ...contexts.artifacts.library_models import CollectionCreate, LibraryBatch, LibraryQuery, StackCreate
 
 
 router = APIRouter(tags=["artifacts"])
@@ -66,6 +68,56 @@ ARTIFACT_ERRORS = (
 )
 
 
+@router.get("/asset-library/page")
+def asset_library_page(query: LibraryQuery = Query(), application: ArtifactApplication = Depends(get_artifact_application)):
+    try:
+        return application.library_page(query)
+    except ARTIFACT_ERRORS as exc:
+        _raise_artifact_http_error(exc)
+
+
+@router.patch("/asset-library/items")
+def update_asset_library(payload: LibraryBatch, application: ArtifactApplication = Depends(get_artifact_application)):
+    try:
+        return application.update_library(payload)
+    except ARTIFACT_ERRORS as exc:
+        _raise_artifact_http_error(exc)
+
+
+@router.get("/asset-library/items/{artifact_id}")
+def asset_library_detail(artifact_id: str, application: ArtifactApplication = Depends(get_artifact_application)):
+    try:
+        return application.library_detail(artifact_id)
+    except ARTIFACT_ERRORS as exc:
+        _raise_artifact_http_error(exc)
+
+
+@router.post("/asset-library/stacks", status_code=201)
+def create_asset_library_stack(payload: StackCreate, application: ArtifactApplication = Depends(get_artifact_application)):
+    try:
+        return application.create_asset_stack(payload)
+    except ARTIFACT_ERRORS as exc:
+        _raise_artifact_http_error(exc)
+
+
+@router.get("/asset-library/collections")
+def list_asset_collections(application: ArtifactApplication = Depends(get_artifact_application)):
+    return application.asset_collections()
+
+
+@router.post("/asset-library/collections", status_code=201)
+def create_asset_collection(payload: CollectionCreate, application: ArtifactApplication = Depends(get_artifact_application)):
+    return application.create_asset_collection(payload)
+
+
+@router.delete("/asset-library/collections/{collection_id}", status_code=204)
+def delete_asset_collection(collection_id: str, application: ArtifactApplication = Depends(get_artifact_application)):
+    try:
+        application.delete_asset_collection(collection_id)
+    except ARTIFACT_ERRORS as exc:
+        _raise_artifact_http_error(exc)
+
+
 @router.get("/artifacts/page")
 def list_artifacts_page(
     types: str = Query(default="Image,Video,FinalVideo"),
@@ -94,6 +146,18 @@ def list_characters(
     return application.list_characters()
 
 
+@router.patch("/characters/{character_id}/library")
+def edit_character_library(
+    character_id: str,
+    payload: CharacterLibraryPatch,
+    application: ArtifactApplication = Depends(get_artifact_application),
+) -> dict[str, Any]:
+    try:
+        return application.edit_character_library(character_id, payload.model_dump(exclude_unset=True))
+    except ARTIFACT_ERRORS as exc:
+        _raise_artifact_http_error(exc)
+
+
 @router.post(
     "/characters/{character_id}/lora-training",
     status_code=status.HTTP_202_ACCEPTED,
@@ -110,6 +174,7 @@ def start_character_lora_training(
                 trigger_word=payload.trigger_word,
                 steps=payload.steps,
                 learning_rate=payload.learning_rate,
+                image_artifact_ids=payload.image_artifact_ids,
             )
         )
     except ARTIFACT_ERRORS as exc:

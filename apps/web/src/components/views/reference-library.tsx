@@ -1,9 +1,8 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
-  Clock3,
   ExternalLink,
   FolderPlus,
   Grid2X2,
@@ -13,12 +12,11 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
-  Tv,
   X,
 } from "lucide-react";
 import { LibraryPagination } from "@/components/shared/library-pagination";
 import { LIBRARY_PAGE_SIZE, useLibraryPage } from "@/lib/use-library-page";
-import { PageHeader } from "@/components/shared/page-header";
+import { ReferencePreview, ResultLinks } from "@/features/references/reference-preview";
 import { SearchField } from "@/components/shared/search-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,7 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { API_BASE, frameflowApi, type InspectResult, type ReferenceRecord } from "@/lib/api";
+import { frameflowApi, type InspectResult, type ReferenceRecord } from "@/lib/api";
 
 const rightsLabel: Record<string, string> = {
   owned: "Owned",
@@ -36,13 +34,23 @@ const rightsLabel: Record<string, string> = {
   unknown: "Unknown",
 };
 
-export function ReferenceLibrary({ allowFormatExtraction = true, autoRefresh = false }: { allowFormatExtraction?: boolean; autoRefresh?: boolean }) {
-  const [query, setQuery] = useState("");
-  const [rightsFilter, setRightsFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
+export function ReferenceLibrary({ allowFormatExtraction = true, autoRefresh = false, initialSearch }: {
+  allowFormatExtraction?: boolean;
+  autoRefresh?: boolean;
+  initialSearch?: string;
+}) {
+  const [initial] = useState(() => new URLSearchParams(initialSearch));
+  const container = useRef<HTMLDivElement>(null);
+  const selected = useRef(initial.get("selected"));
+  const [query, setQuery] = useState(initial.get("q") ?? "");
+  const [creator, setCreator] = useState(initial.get("creator") ?? "");
+  const [collection, setCollection] = useState(initial.get("collection") ?? "");
+  const [analysis, setAnalysis] = useState(initial.get("analysis")?.match(/^(with|without)$/)?.[0] ?? "all");
+  const [rightsFilter, setRightsFilter] = useState(initial.get("rights") ?? "all");
+  const [statusFilter, setStatusFilter] = useState(initial.get("status") ?? "all");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showImport, setShowImport] = useState(false);
-  const [layout, setLayout] = useState<"grid" | "list">("grid");
+  const [layout, setLayout] = useState<"grid" | "list">(initial.get("view") === "list" ? "list" : "grid");
   const [sourceUrls, setSourceUrls] = useState("");
   const [rightsBasis, setRightsBasis] = useState<ReferenceRecord["rights_basis"]>("analysis_only");
   const [inspecting, setInspecting] = useState(false);
@@ -50,10 +58,33 @@ export function ReferenceLibrary({ allowFormatExtraction = true, autoRefresh = f
   const [extracting, setExtracting] = useState(false);
   const [inspection, setInspection] = useState<InspectResult[]>([]);
   const [inspectError, setInspectError] = useState<string | null>(null);
-  const fetchPage = useCallback((offset: number, signal: AbortSignal) => frameflowApi.referencePage({ q: query, rights: rightsFilter, status: statusFilter, offset, limit: LIBRARY_PAGE_SIZE }, signal), [query, rightsFilter, statusFilter]);
-  const listing = useLibraryPage(JSON.stringify([query, rightsFilter, statusFilter]), fetchPage, autoRefresh);
+  const fetchPage = useCallback((offset: number, signal: AbortSignal) => frameflowApi.referencePage({
+    q: query, creator, collection, analysis, rights: rightsFilter, status: statusFilter, offset, limit: LIBRARY_PAGE_SIZE,
+  }, signal), [query, creator, collection, analysis, rightsFilter, statusFilter]);
+  const filters = { q: query, creator, collection, analysis, rights: rightsFilter, status: statusFilter };
+  const initialPage = Math.max(0, (Number(initial.get("page")) || 1) - 1);
+  const listing = useLibraryPage(JSON.stringify(filters), fetchPage, autoRefresh, Number.isSafeInteger(initialPage) ? initialPage : 0);
   const { loading, reload: loadReferences } = listing;
   const filtered = listing.data?.items ?? [];
+
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(filters)) {
+    if (value && !(["analysis", "rights", "status"].includes(name) && value === "all")) params.set(name, value);
+  }
+  if (layout === "list") params.set("view", layout);
+  if (listing.page > 0) params.set("page", String(listing.page + 1));
+  const search = params.toString();
+  const standalone = initialSearch !== undefined;
+  useEffect(() => {
+    if (!standalone || window.location.pathname !== "/references") return;
+    const url = "/references" + (search ? "?" + search : "");
+    if (url !== location.pathname + location.search) window.history.replaceState(null, "", url);
+  }, [standalone, search]);
+  useEffect(() => {
+    if (loading || !selected.current) return;
+    document.getElementById("ref-" + selected.current)?.scrollIntoView({ block: "center" });
+    selected.current = null;
+  }, [loading]);
 
   const inspect = async () => {
     setInspecting(true);
@@ -99,64 +130,76 @@ export function ReferenceLibrary({ allowFormatExtraction = true, autoRefresh = f
     }
   };
 
+  const facets = listing.data?.facets;
+  const hasFilters = Boolean(query || creator || collection || statusFilter !== "all" || rightsFilter !== "all" || analysis !== "all");
+  const reset = () => {
+    setQuery("");
+    setCreator("");
+    setCollection("");
+    setStatusFilter("all");
+    setRightsFilter("all");
+    setAnalysis("all");
+  };
+
   return (
-    <div className="view-page reference-page">
-      <PageHeader title="Reference Library" description="원본은 분석 전용으로 격리되며, 생성 Worker에는 구조화된 Format만 전달됩니다." actions={<><Button type="button" variant="secondary" onClick={loadReferences} disabled={loading}><RefreshCw size={14} /> Refresh</Button>{allowFormatExtraction && <Button type="button" variant="secondary" onClick={() => void extractSelectedFormat()} disabled={!selectedIds.length || extracting}><FolderPlus size={14} /> {extracting ? "Extracting…" : `Extract format${selectedIds.length ? ` (${selectedIds.length})` : ""}`}</Button>}<Button type="button" onClick={() => setShowImport(true)}><Plus size={14} /> Add references</Button></>} />
-
-      {(listing.error || inspectError) && !showImport && <div className="inspect-error">{listing.error || inspectError}</div>}
-
-      <div className="reference-stats">
-        <div><span className="stat-icon violet"><Tv size={16} /></span><span><strong>{listing.data?.summary?.total ?? "—"}</strong><small>Total references</small></span></div>
-        <div><span className="stat-icon green"><CheckCircle2 size={16} /></span><span><strong>{listing.data?.summary?.ready ?? "—"}</strong><small>Ready references</small></span></div>
-        <div><span className="stat-icon amber"><Clock3 size={16} /></span><span><strong>{listing.data?.summary?.processing ?? "—"}</strong><small>In processing</small></span></div>
-        <div><span className="stat-icon blue"><ShieldCheck size={16} /></span><span><strong>{listing.data?.summary?.approved ?? "—"}</strong><small>Generation approved</small></span></div>
-      </div>
-
-      <div className="mb-3.5 flex items-center gap-2">
-        <SearchField className="min-w-[250px] max-w-[380px] flex-1" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title or creator…" />
-        <NativeSelect value={rightsFilter} onChange={(event) => setRightsFilter(event.target.value)}><option value="all">All rights</option><option value="owned">Owned</option><option value="licensed">Licensed</option><option value="analysis_only">Analysis only</option></NativeSelect>
-        <NativeSelect value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All status</option><option value="analyzed">Analyzed</option><option value="processing">Processing</option><option value="ready">Ready</option></NativeSelect>
-        <div className="flex-1" />
-        <div className="segmented-control">
-          <button className={layout === "grid" ? "active" : ""} type="button" onClick={() => setLayout("grid")}><Grid2X2 size={13} /></button>
-          <button className={layout === "list" ? "active" : ""} type="button" onClick={() => setLayout("list")}><List size={14} /></button>
+    <div className="view-page ref-library" ref={container}>
+      <div className="ref-heading">
+        <div>
+          <h2>Reference Library <span>{listing.data?.total?.toLocaleString()}</span></h2>
+          <p>원본은 분석에만 사용하고, 생성 단계에는 추출한 포맷만 전달합니다.</p>
+        </div>
+        <div className="ref-actions">
+          <Button type="button" variant="secondary" size="icon" aria-label="Refresh" onClick={loadReferences} disabled={loading}><RefreshCw size={15} /></Button>
+          {allowFormatExtraction && <Button type="button" variant="secondary" onClick={() => void extractSelectedFormat()} disabled={!selectedIds.length || extracting}><FolderPlus size={14} /> {extracting ? "Extracting…" : "Extract format (" + selectedIds.length + ")"}</Button>}
+          <Button type="button" onClick={() => setShowImport(true)}><Plus size={15} /> Add references</Button>
         </div>
       </div>
-
-      <div className={layout === "grid" ? "reference-grid" : "reference-list"}>
-        {filtered.map((item) => (
-          <article className="reference-card" key={item.id}>
-            <div className={`reference-thumb ${item.thumbnail_url ? "" : "no-thumbnail"}`} style={item.thumbnail_url ? { background: `center / cover url(${item.thumbnail_url})` } : undefined}>
-              <div className="thumb-grid" />
-              {!item.thumbnail_url && <Tv className="reference-thumb-empty" size={24} />}
-              <button type="button" className="thumb-play" aria-label={`Play ${item.title}`} onClick={() => {
-                const ids = item.metadata.artifact_ids as Record<string, string> | undefined;
-                const url = ids?.ReferenceOriginal ? `${API_BASE}/artifacts/${encodeURIComponent(ids.ReferenceOriginal)}/content` : String(item.metadata.canonical_url ?? "");
-                if (url) window.open(url, "_blank", "noopener,noreferrer");
-              }}><Play size={14} fill="currentColor" /></button>
-              <span className="duration-badge">{`${Math.floor(item.duration_ms / 60000).toString().padStart(2, "0")}:${Math.floor(item.duration_ms / 1000 % 60).toString().padStart(2, "0")}`}</span>
-              {allowFormatExtraction && <Checkbox className="absolute left-2 top-2 border-white/70 bg-black/35" checked={selectedIds.includes(item.id)} onCheckedChange={(checked) => setSelectedIds((current) => checked === true ? [...current, item.id] : current.filter((id) => id !== item.id))} aria-label={`Select ${item.title}`} />}
+      <div className="ref-filters">
+        <SearchField type="search" aria-label="Search title or creator" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title or creator…" />
+        <NativeSelect aria-label="Channel" value={creator} onChange={event => setCreator(event.target.value)}>
+          <option value="">All channels</option>
+          {(facets?.creators ?? [creator]).filter(Boolean).map(name => <option key={name}>{name}</option>)}
+        </NativeSelect>
+        <NativeSelect aria-label="Collection" value={collection} onChange={event => setCollection(event.target.value)}>
+          <option value="">All collections</option>
+          {(facets?.collections ?? [collection]).filter(Boolean).map(name => <option key={name}>{name}</option>)}
+        </NativeSelect>
+        <NativeSelect aria-label="Analysis results" value={analysis} onChange={event => setAnalysis(event.target.value)}>
+          <option value="all">All results</option><option value="with">With results</option><option value="without">No results</option>
+        </NativeSelect>
+        <NativeSelect aria-label="Rights" value={rightsFilter} onChange={event => setRightsFilter(event.target.value)}>
+          <option value="all">All rights</option>
+          {Object.entries(rightsLabel).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        </NativeSelect>
+        <NativeSelect aria-label="Status" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+          <option value="all">Any status</option><option value="ready">Ready</option><option value="processing">Processing</option><option value="analyzed">Analyzed</option>
+        </NativeSelect>
+        {hasFilters && <Button variant="ghost" size="icon" aria-label="Clear filters" title="Clear filters" onClick={reset}><X size={15} /></Button>}
+        <div className="ref-view-switch" role="group" aria-label="Layout">
+          <Button variant="ghost" size="icon" aria-pressed={layout === "grid"} aria-label="Grid" onClick={() => setLayout("grid")}><Grid2X2 size={15} /></Button>
+          <Button variant="ghost" size="icon" aria-pressed={layout === "list"} aria-label="List" onClick={() => setLayout("list")}><List size={16} /></Button>
+        </div>
+      </div>
+      {(listing.error || inspectError) && !showImport && <div className="inspect-error" role="alert">{listing.error || inspectError}</div>}
+      <div className={"ref-items ref-" + layout} aria-busy={loading}>
+        {filtered.map(item => (
+          <article className="ref-item" key={item.id} id={"ref-" + item.id}>
+            <ReferencePreview item={item} search={search} />
+            {allowFormatExtraction && <Checkbox className="absolute left-2 top-2 border-white/70 bg-black/35" checked={selectedIds.includes(item.id)} onCheckedChange={(checked) => setSelectedIds(current => checked === true ? [...current, item.id] : current.filter(id => id !== item.id))} aria-label={"Select " + item.title} />}
+            <div className="ref-item-info">
+              <h3 title={item.title}>{item.title}</h3>
+              <button type="button" className="ref-channel" onClick={() => setCreator(item.creator)}>{item.creator}</button>
             </div>
-            <div className="reference-card-body">
-              <div className="card-title-row">
-                <div><h3>{item.title}</h3><p>{item.creator}</p></div>
-              </div>
-              <div className="card-meta"><span>{String(item.metadata.source_id ?? "URL")}</span><i /> <span>{item.allow_generation_input ? "Generation enabled" : "Analysis only"}</span></div>
-              <div className="card-footer">
-                <Badge variant={item.allow_generation_input ? "success" : "default"} className={`rights-pill ${item.rights_basis}`}><ShieldCheck size={11} /> {rightsLabel[item.rights_basis]}</Badge>
-                <span className={`analysis-state ${item.status}`}>
-                  {item.status === "processing" && <span className="mini-progress"><i /></span>}
-                  {item.status === "analyzed" ? "Analyzed" : item.status === "processing" ? "Analyzing" : "Ready"}
-                </span>
-              </div>
+            <div className="ref-item-meta">
+              <span title={item.allow_generation_input ? "Generation enabled" : "Analysis only"}><ShieldCheck size={13} />{rightsLabel[item.rights_basis]}</span>
+              {item.analyses?.length ? <ResultLinks item={item} search={search} /> : <span className="ref-status">{item.status === "processing" ? "Processing" : item.status === "analyzed" ? "Analyzed" : "Ready"}</span>}
             </div>
           </article>
         ))}
       </div>
-      {loading && <p className="experiment-history-state">Loading stored references…</p>}
-      {!loading && !listing.error && !filtered.length && <p className="experiment-history-state">조건에 맞는 Reference가 없습니다.</p>}
-
-      <LibraryPagination page={listing.page} total={listing.data?.total} loading={loading} onPageChange={listing.setPage} />
+      {loading && <p className="experiment-history-state" role="status">Loading references…</p>}
+      {!loading && !listing.error && !filtered.length && <div className="ref-empty"><p>{hasFilters ? "조건에 맞는 영상이 없습니다." : "저장된 레퍼런스가 없습니다."}</p>{hasFilters && <Button variant="secondary" onClick={reset}>Clear filters</Button>}</div>}
+      <LibraryPagination page={listing.page} total={listing.data?.total} loading={loading} onPageChange={page => { listing.setPage(page); container.current?.scrollTo({ top: 0 }); }} />
 
       <Dialog open={showImport} onOpenChange={setShowImport}>
         {showImport && (

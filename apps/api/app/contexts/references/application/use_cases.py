@@ -33,8 +33,20 @@ class ReferenceApplication:
     def import_reference(self, command: ImportReferenceCommand) -> dict[str, Any]:
         return self._operations.import_reference(command)
 
-    def list_references_page(self, limit: int, offset: int, q: str = "", rights: str = "all", status: str = "all") -> dict[str, Any]:
-        return self._operations.list_references_page(limit, offset, q, rights, status)
+    def list_references_page(
+        self,
+        limit: int,
+        offset: int,
+        q: str = "",
+        rights: str = "all",
+        status: str = "all",
+        creator: str = "",
+        collection: str = "",
+        analysis: str = "all",
+    ) -> dict[str, Any]:
+        return self._operations.list_references_page(
+            limit, offset, q, rights, status, creator=creator, collection=collection, analysis=analysis
+        )
 
     def list_references(self) -> list[dict[str, Any]]:
         return self._operations.list_references()

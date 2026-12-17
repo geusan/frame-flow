@@ -10,7 +10,17 @@ class ReferenceOperations(Protocol):
 
     def import_reference(self, command: ImportReferenceCommand) -> dict[str, Any]: ...
 
-    def list_references_page(self, limit: int, offset: int, q: str = "", rights: str = "all", status: str = "all") -> dict[str, Any]: ...
+    def list_references_page(
+        self,
+        limit: int,
+        offset: int,
+        q: str = "",
+        rights: str = "all",
+        status: str = "all",
+        creator: str = "",
+        collection: str = "",
+        analysis: str = "all",
+    ) -> dict[str, Any]: ...
 
     def list_references(self) -> list[dict[str, Any]]: ...
 

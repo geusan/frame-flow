@@ -11,12 +11,15 @@ export class BodyTrackingSession {
   private objectUrl: string | null = null;
   private cancelInit: (() => void) | null = null;
   private timeout = 0;
-  constructor(private video: HTMLVideoElement, private onFrame: (frame: PerformanceFrame, aspect: number) => void, private onStatus: (text: string, running: boolean) => void) {}
+  constructor(private video: HTMLVideoElement, private onFrame: (frame: PerformanceFrame, aspect: number) => void, private onStatus: (text: string, running: boolean) => void, private readonly shared = false) {}
   async start(source?: File | string) {
     this.stop(false); const generation = this.generation;
-    this.onStatus("전신 추적 준비 중…", false);
+    this.onStatus(this.shared ? "상체 추적 준비 중…" : "전신 추적 준비 중…", false);
     try {
-      const worker = new Worker(new URL("../../workers/holistic-preview.worker.ts", import.meta.url), { type: "module" }); this.worker = worker;
+      const worker = this.shared
+        ? new Worker(new URL("./upper-body.worker.ts", import.meta.url), { type: "module" })
+        : new Worker(new URL("../../workers/holistic-preview.worker.ts", import.meta.url), { type: "module" });
+      this.worker = worker;
       await new Promise<void>((resolve, reject) => {
         this.timeout = window.setTimeout(() => reject(new Error("추적 모델을 불러오는 시간이 초과됐습니다.")), 45000);
         this.cancelInit = () => { clearTimeout(this.timeout); resolve(); };
@@ -29,7 +32,10 @@ export class BodyTrackingSession {
       });
       if (generation !== this.generation) return;
       this.cancelInit = null;
-      if (source) {
+      if (this.shared) {
+        // CameraSession owns playback, permission, stream and URL lifetime.
+        if (source) throw new Error("연결된 얼굴 추적 영상만 사용할 수 있습니다.");
+      } else if (source) {
         this.video.crossOrigin = "anonymous";
         if (typeof source === "string") this.video.src = source;
         else { this.objectUrl = URL.createObjectURL(source); this.video.src = this.objectUrl; }
@@ -42,7 +48,7 @@ export class BodyTrackingSession {
         this.stream = stream; this.video.srcObject = stream;
         stream.getTracks().forEach((track) => track.addEventListener("ended", () => { if (generation === this.generation) this.stop(); }));
       }
-      await this.video.play();
+      if (!this.shared) await this.video.play();
       if (generation !== this.generation) return;
       worker.onmessage = (e: MessageEvent<HolisticWorkerMessage>) => {
         if (generation !== this.generation) return;
@@ -53,13 +59,22 @@ export class BodyTrackingSession {
         this.onFrame({ time: f.timestampMs / 1000, pose: f.pose.map((p) => [p.x, p.y, p.z ?? 0, p.visibility ?? 1]), expressions: f.blendshapes, faceLandmarks:f.face.map(p=>[p.x,p.y,p.z??0,p.visibility??1]) }, this.video.videoWidth / Math.max(1, this.video.videoHeight));
       };
       worker.onerror = () => { if (generation === this.generation) { this.stop(false); this.onStatus("전신 추적이 중단됐습니다.", false); } };
-      this.onStatus(source ? "영상 추적 중" : "웹캠 연결됨", true);
+      this.onStatus(this.shared ? "양쪽 어깨 감지 대기" : source ? "영상 추적 중" : "웹캠 연결됨", true);
+      const interval = 1000 / (this.shared ? 15 : 20);
+      let lastTime = -1;
       const tick = (now: number) => {
         if (generation !== this.generation) return;
         this.frameId = requestAnimationFrame(tick);
-        if (this.busy || this.video.paused || this.video.readyState < 2 || now - this.lastFrame < 1000 / 20) return;
+        if (this.busy || this.video.paused || this.video.readyState < 2 || now - this.lastFrame < interval) return;
+        if (this.shared && lastTime === this.video.currentTime) return;
+        lastTime = this.video.currentTime;
         this.lastFrame = now; this.busy = true;
-        void createImageBitmap(this.video).then((bitmap) => {
+        const scale = this.shared ? Math.min(1,512/Math.max(1,this.video.videoWidth,this.video.videoHeight)) : 1;
+        const resize: ImageBitmapOptions = scale < 1 ? {
+          resizeWidth: Math.max(1,Math.round(this.video.videoWidth*scale)),
+          resizeHeight: Math.max(1,Math.round(this.video.videoHeight*scale)), resizeQuality: "low",
+        } : {};
+        void createImageBitmap(this.video,resize).then((bitmap) => {
           if (generation !== this.generation) { bitmap.close(); return; }
           worker.postMessage({ type: "frame", bitmap, timestampMs: now }, [bitmap]);
         }).catch(() => { if (generation === this.generation) this.busy = false; });
@@ -75,7 +90,9 @@ export class BodyTrackingSession {
     this.generation++; clearTimeout(this.timeout); this.cancelInit?.(); this.cancelInit = null;
     cancelAnimationFrame(this.frameId); this.worker?.terminate(); this.worker = null;
     this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null;
-    this.video.pause(); this.video.srcObject = null; this.video.removeAttribute("src"); this.video.load();
+    if (!this.shared) {
+      this.video.pause(); this.video.srcObject = null; this.video.removeAttribute("src"); this.video.load();
+    }
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl); this.objectUrl = null;
     this.busy = false; this.lastFrame = -Infinity;
     if (report) this.onStatus("입력 종료", false);

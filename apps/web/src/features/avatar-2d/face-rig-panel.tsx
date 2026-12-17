@@ -1,11 +1,14 @@
 "use client";
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {type ReactNode,useEffect,useMemo,useRef,useState} from 'react';
 import {Camera,Save,Download,ScanFace} from 'lucide-react';
-import {FACE_CHANNELS_2D,FACE_POINT_IDS,FACE_POINT_LABELS,FACE_POSE_IDS,FACE_CROP,RIG_CHANNEL_META,editableFacePoints,parseFaceRig,freshFaceRig,type FacePoseId,type FacePointId,type FacePoint,type RigChannel} from './face-rig';
+import { characterEyes } from './eye-layout';
+import { FREE_EYES, solveEyePair } from './eye-fit';
+import {solveFacePoints,FACE_CHANNELS_2D,FACE_POINT_IDS,FACE_POINT_LABELS,FACE_POSE_IDS,FACE_CROP,RIG_CHANNEL_META,editableFacePoints,parseFaceRig,freshFaceRig,type FacePoseId,type FacePointId,type FacePoint,type RigChannel} from './face-rig';
 import {expressionRect,EXPRESSION_SOURCE_SHA,portableExpressions,parseExpressions,type ExpressionLibrary} from './expression-library';
 import {triangulateFace} from './face-triangulation';
 import {inferFacePoints} from './face-rig-inference';
 import type {useFaceRigController} from './face-rig-controller';
+import {HeadPanel} from "./head-panel";
 import {AllFaceChannelsPanel} from "./all-face-channels-panel";
 import {MouthRigPanel} from "./mouth-rig-panel";
 import {EyelidRigPanel} from "./eyelid-rig-panel";
@@ -14,8 +17,8 @@ import {LeftEyeLab} from "./left-eye-lab";
 import styles from './face-rig-panel.module.css';
 type Controller=ReturnType<typeof useFaceRigController>;
 const download=(blob:Blob,name:string)=>{const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
-export function FaceRigPanel({face,ready,running,starting,start,stop,focus,importLibrary,initialCloseup=false,cameraStatus}:{initialCloseup?:boolean;cameraStatus:string;face:Controller;ready:boolean;running:boolean;starting:boolean;start:(file?:File)=>void;stop:()=>void;focus:(enabled:boolean)=>void;importLibrary:(library:ExpressionLibrary)=>void}){
-  const [pose,setPose]=useState<FacePoseId>('neutral'),[point,setPoint]=useState<FacePointId>('mouthInnerLower'),[channel,setChannel]=useState<RigChannel>('jawOpen'),[message,setMessage]=useState(''),[closeup,setCloseup]=useState(initialCloseup),[busy,setBusy]=useState(false);
+export function FaceRigPanel({face,ready,running,starting,start,stop,focus,importLibrary,initialCloseup=false,cameraStatus,upperView,bodyControls}:{upperView?:()=>void;bodyControls?:ReactNode;initialCloseup?:boolean;cameraStatus:string;face:Controller;ready:boolean;running:boolean;starting:boolean;start:(file?:File)=>void;stop:()=>void;focus:(enabled:boolean)=>void;importLibrary:(library:ExpressionLibrary)=>void}){
+  const [pose,setPose]=useState<FacePoseId>('neutral'),[point,setPoint]=useState<FacePointId>('mouthInnerLower'),[channel,setChannel]=useState<RigChannel>('jawOpen'),[message,setMessage]=useState(''),[view,setView]=useState(initialCloseup?"face":"full"),[busy,setBusy]=useState(false);
   const dragging=useRef<FacePointId|null>(null),svg=useRef<SVGSVGElement>(null);
   const inference=useRef<AbortController|null>(null);
   useEffect(()=>()=>inference.current?.abort(),[]);
@@ -23,8 +26,16 @@ export function FaceRigPanel({face,ready,running,starting,start,stop,focus,impor
   const triangles=useMemo(()=>triangulateFace(FACE_POINT_IDS.map(id=>face.profile.poses.neutral.points[id])),[face.profile.poses.neutral.points]);
   const move=(id:FacePointId,p:FacePoint)=>{try{face.setProfile({...face.profile,poses:{...face.profile.poses,[pose]:{...face.profile.poses[pose],points:{...points,[id]:[Math.max(420,Math.min(600,p[0])),Math.max(145,Math.min(290,p[1]))]}}}});setMessage('');}catch(error){setMessage(error instanceof Error?error.message:'기준점 오류');}};
   const response=face.profile.channels[channel];
+  const rest=face.profile.poses.neutral.points;
+  const head=face.head.active && face.head.library.enabled && face.eyeAppearance.enabled && face.mode!=="reference"
+    ? face.head.profile : undefined;
+  const eyes=solveEyePair(rest,solveFacePoints(face.profile,face.telemetry.values),face.telemetry.values,
+    characterEyes(rest,face.eyeAppearance.enabled?face.eyeAppearance.spacing:1),
+    face.featureAlignment,face.browDetail,face.eyelidRig,head?.eyeFit??FREE_EYES,head?.referenceStyle??0);
   return <section id="avatar-face-rig" className={styles.panel} aria-label="웹캠 얼굴 리그">
-    <div className={styles.title}><ScanFace size={14}/><h2>웹캠 얼굴 리그</h2><button type="button" aria-pressed={closeup} onClick={()=>{setCloseup(!closeup);focus(!closeup);}}><ScanFace size={14}/>{closeup?'전신 보기':'얼굴 확대'}</button></div>
+    <div className={styles.title}><ScanFace size={14}/><h2>웹캠 얼굴 리그</h2>{upperView && <button type="button" aria-pressed={view==="upper"} onClick={()=>{setView("upper");upperView();}}>상반신 보기</button>}
+      {view!=="face" && <button type="button" onClick={()=>{setView("face");focus(true);}}>얼굴 확대</button>}
+      {view!=="full" && <button type="button" onClick={()=>{setView("full");focus(false);}}>전신 보기</button>}</div>
     <p>MediaPipe가 내 눈·입·눈썹·시선을 읽어 캐릭터 얼굴 리그를 연속적으로 움직입니다. 얼굴이 보이게 앉은 뒤 웹캠을 연결하고, 편안한 무표정으로 보정하세요.</p>
     <p role="status" className={styles.status}>{cameraStatus}</p>
     <div className={styles.actions}><button type="button" aria-pressed={face.showMesh} onClick={()=>{if(face.mode==='reference')face.setMode('live');face.setShowMesh(!face.showMesh);}}>웹캠·아바타 리그 비교 {face.showMesh?'숨기기':'표시'}</button></div>
@@ -35,12 +46,14 @@ export function FaceRigPanel({face,ready,running,starting,start,stop,focus,impor
     <p className={styles.status}>{face.error||message||face.telemetry.message} {face.mode==='live'?(face.telemetry.detected?' · 얼굴 감지 중':' · 얼굴 감지 대기'):''}</p>
     {face.telemetry.calibrating&&<progress aria-label="얼굴 보정 진행" max={24} value={face.telemetry.progress}/>}
     {face.telemetry.limited&&<p>메시가 뒤집히는 구간의 변형을 제한했습니다. 해당 표정의 기준점을 확인하세요.</p>}
+    {bodyControls}
+    {face.head.active&&<HeadPanel face={face}/>}
     <div className={styles.bars}>{FACE_CHANNELS_2D.map(key=><span className={styles.bar} key={key}>{RIG_CHANNEL_META[key].label} {Math.round(face.telemetry.values[key]*100)}%<meter aria-label={`${RIG_CHANNEL_META[key].label} 추적값`} min={0} max={1} value={face.telemetry.values[key]}/></span>)}</div>
     <details open><summary>본체 양쪽 눈 · 구면 리그</summary><label><span><input type="checkbox" checked={face.eyeAppearance.enabled} onChange={e=>face.setEyeAppearance({...face.eyeAppearance,enabled:e.target.checked})}/> 본체에 양안 구면 리그 적용</span></label><label>홍채 외경<input aria-label="본체 왼눈 홍채 외경" type="range" min=".6" max="1.4" step=".01" value={face.eyeAppearance.size} onChange={e=>face.setEyeAppearance({...face.eyeAppearance,size:Number(e.target.value)})}/></label><label>동공 직경<input aria-label="본체 왼눈 동공 직경" type="range" min=".12" max=".75" step=".01" value={face.eyeAppearance.pupil} onChange={e=>face.setEyeAppearance({...face.eyeAppearance,pupil:Number(e.target.value)})}/></label><label>눈 사이 간격 · 원화의 {Math.round((face.eyeAppearance.spacing??.94)*100)}%<input aria-label="캐릭터 눈 사이 간격" type="range" min=".8" max="1.15" step=".01" value={face.eyeAppearance.spacing??.94} onChange={e=>face.setEyeAppearance({...face.eyeAppearance,spacing:Number(e.target.value)})}/></label><label>가상 주시 거리 · 얼굴 너비의 {((face.eyeAppearance.focusDistance??60)/10).toFixed(1)}배<input aria-label="양안 주시 거리" type="range" min="20" max="200" step="1" value={face.eyeAppearance.focusDistance??60} onChange={e=>face.setEyeAppearance({...face.eyeAppearance,focusDistance:Number(e.target.value)})}/></label><p>정면의 한 점을 향해 두 눈의 각도를 각각 계산합니다. 가까울수록 안쪽 회전이 커집니다. 눈 중심·눈꼬리·볼 기준점에서 배치와 시선 각도를 계산합니다. 거리는 캐릭터 얼굴 너비에 대한 비율이며 실측값이 아닙니다. 눈 감김은 좌우 독립이며 동공 크기는 수동 설정입니다.</p></details>
     <AllFaceChannelsPanel face={face}/>
     <MouthRigPanel face={face}/>
-    <EyelidRigPanel face={face}/>
-    <FeatureAlignmentPanel face={face}/>
+    <EyelidRigPanel face={face} eyes={eyes}/>
+    <FeatureAlignmentPanel face={face} eyes={eyes}/>
     <details><summary>왼쪽 눈 이미지 레이어 실험</summary><LeftEyeLab values={face.telemetry.values}/></details>
     <details open><summary>표정 채널 연결·보정</summary>
       <p>선택 채널: MediaPipe 원본 {Math.round((face.telemetry.raw[channel]??0)*100)}% → 리그 적용 {Math.round(face.telemetry.values[channel]*100)}%</p>
