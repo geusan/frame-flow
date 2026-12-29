@@ -45,6 +45,7 @@ make dev-web
 
 | 화면 | 현재 역할 |
 | --- | --- |
+| `/projects` | [시리즈별 제작 지침 학습, 소재 자동 편집, 구간 피드백](docs/project-director.md) |
 | `/canvases` | 독립 Canvas와 Workflow Draft 목록 |
 | `/canvases/{id}` | 그래프 편집·Step 실행·Publish |
 | `/workflows` | 관리형 Workflow 목록과 새 Workflow 생성 |
