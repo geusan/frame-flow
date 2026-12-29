@@ -122,12 +122,13 @@ def _draw_line(layer, cfg, data, index):
         io.BytesIO(data), cfg["font_size"], index=index, layout_engine=ImageFont.Layout.BASIC
     )
     shadow = cfg["shadow"]
+    stroke = cfg.get("outline", 0)
 
     # Measure ink, including bearings, so a long identifier is never truncated.
     def measure(size):
         def part(text, pixels, color):
             font = base.font_variant(size=pixels)
-            x0, y0, x1, y1 = font.getbbox(text)
+            x0, y0, x1, y1 = font.getbbox(text, stroke_width=stroke)
             return text, font, color, (x0, y0), x1 - x0, y1 - y0
 
         parts = [part(body, size, cfg["color"])]
@@ -161,7 +162,7 @@ def _draw_line(layer, cfg, data, index):
         y = (cfg["height"] - h - shadow) // 2 - y0
         if shadow:
             pen.text((x + shadow, y + shadow), text, font=font, fill="#0D1B2080")
-        pen.text((x, y), text, font=font, fill=color)
+        pen.text((x, y), text, font=font, fill=color, stroke_width=stroke, stroke_fill="#000000")
         left += w
     return size
 

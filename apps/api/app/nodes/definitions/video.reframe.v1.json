@@ -1,0 +1,16 @@
+{
+  "schema_version": "node.definition.v1", "type_key": "video.reframe", "contract_version": 1, "lifecycle": "ACTIVE",
+  "display": {"label": "세로 화면 배치", "description": "1080 × 1920 화면에 원본 비율과 소리를 유지하며 배치합니다. 확대 중심은 가로 0~1 사이로 지정합니다.", "category": "Video", "icon": "render", "cost_label": "$0.00", "keywords": ["portrait", "zoom", "focus"]},
+  "ports": {
+    "inputs": [{"key": "video", "type": "media.video.v1", "label": "영상", "required": true}],
+    "outputs": [{"key": "video", "type": "media.video.v1", "label": "세로 영상"}]
+  },
+  "config_schema": {"type": "object", "additionalProperties": false, "required": ["zoom", "focus_x"], "properties": {
+    "zoom": {"type": "number", "minimum": 1, "maximum": 4, "default": 1, "title": "전체 화면 대비 배율", "x-workflow-input": {"enabled": true, "type": "number"}},
+    "focus_x": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5, "title": "가로 초점", "x-workflow-input": {"enabled": true, "type": "number"}}
+  }},
+  "binding_policy": {"workflow_inputs": "schema"},
+  "execution": {"kind": "local", "executor": "video-reframe", "revision": "video-reframe.v1", "provider": "local", "model_alias": "local.video-reframe"},
+  "editor": {"kind": "generic"},
+  "artifact_contract": {"primary_type": "Video", "schema_id": "video.reframe.v1", "input_roles": {"media.video.v1": "source_video"}, "output_role": "portrait_video"}
+}

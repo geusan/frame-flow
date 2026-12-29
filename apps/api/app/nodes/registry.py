@@ -24,6 +24,7 @@ from .executors.pose_review import PoseReviewExecutor
 from .executors.prompt_section import PromptSectionExecutor
 from .executors.prompt_combine import PromptCombineExecutor
 from .executors.reference_motion_prompt import ReferenceMotionPromptExecutor
+from .executors.portrait_edit import ExcerptExecutor, ReframeExecutor
 from .executors.media_segments import VideoSegmentExecutor, AudioSegmentExecutor
 from .executors.lip_sync import LipSyncExecutor
 from .executors.reference_video import ReferenceVideoExecutor, PaddedReferenceVideoExecutor
@@ -245,6 +246,8 @@ node_registry = NodeRegistry(
         "prompt-section": PromptSectionExecutor(),
         "prompt-combine": PromptCombineExecutor(),
         "reference-motion-prompt": ReferenceMotionPromptExecutor(),
+        "video-excerpt": ExcerptExecutor(),
+        "video-reframe": ReframeExecutor(),
         "video-segment": VideoSegmentExecutor(),
         "audio-segment": AudioSegmentExecutor(),
         "lip-sync": LipSyncExecutor(),

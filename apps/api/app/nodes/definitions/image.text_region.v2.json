@@ -1,0 +1,40 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "image.text_region",
+  "contract_version": 2,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "외곽선 문구 영역",
+    "description": "후원계좌나 제목 한 줄을 지정한 영역 안에 배치합니다. 투명 PNG를 영역 합성에 연결하세요.",
+    "category": "Image", "icon": "render", "cost_label": "$0.00",
+    "keywords": ["후원계좌", "후원 계좌", "은행", "제목", "영역", "텍스트", "template", "text", "overlay"]
+  },
+  "ports": {
+    "inputs": [],
+    "outputs": [{ "key": "layer", "type": "media.image.v1", "label": "투명 문구 레이어" }]
+  },
+  "config_schema": {
+    "type": "object", "additionalProperties": false,
+    "required": ["visible", "heading", "prefix", "content", "center_x", "center_y", "width", "height", "font_size", "color", "heading_color", "shadow", "font_artifact_id", "outline"],
+    "properties": {
+      "visible": { "type": "boolean", "title": "화면에 표시", "description": "끄면 문구를 지우지 않고 빈 투명 레이어를 만듭니다.", "default": true, "x-workflow-input": { "enabled": true, "type": "boolean" } },
+      "heading": { "type": "string", "title": "강조 문구 (예: 후원계좌)", "maxLength": 32, "pattern": "^[^\\r\\n\\t]*$", "default": "", "x-workflow-input": { "enabled": true, "type": "string" } },
+      "prefix": { "type": "string", "title": "앞 문구 (예: 은행명)", "maxLength": 48, "pattern": "^[^\\r\\n\\t]*$", "default": "", "x-workflow-input": { "enabled": true, "type": "string" } },
+      "content": { "type": "string", "title": "본문 (계좌번호 또는 제목)", "description": "한 줄로 입력하세요. 앞자리 0과 하이픈을 유지합니다.", "maxLength": 180, "pattern": "^[^\\r\\n\\t]*$", "default": "", "x-workflow-input": { "enabled": true, "type": "string" } },
+      "center_x": { "type": "integer", "title": "가로 중심 (px)", "minimum": 0, "maximum": 1080, "default": 540, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "center_y": { "type": "integer", "title": "세로 중심 (px)", "description": "1080 × 1920 기준으로 위에서부터 잽니다.", "minimum": 0, "maximum": 1920, "default": 1353, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "width": { "type": "integer", "title": "영역 너비", "minimum": 16, "maximum": 1080, "default": 960, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "height": { "type": "integer", "title": "영역 높이", "minimum": 16, "maximum": 1920, "default": 64, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "font_size": { "type": "integer", "title": "최대 글자 크기", "description": "영역에 맞게 줄입니다. 16px에서도 넘치면 실행을 중단합니다.", "minimum": 16, "maximum": 300, "default": 50, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "color": { "type": "string", "title": "본문 색상", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#FFF8E8", "x-workflow-input": { "enabled": true, "type": "string" } },
+      "heading_color": { "type": "string", "title": "강조 색상", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#E2FF74", "x-workflow-input": { "enabled": true, "type": "string" } },
+      "outline": { "type": "integer", "title": "검은 외곽선 (px)", "minimum": 0, "maximum": 16, "default": 0, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "shadow": { "type": "integer", "title": "그림자 거리 (px)", "minimum": 0, "maximum": 24, "default": 0, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "font_artifact_id": { "type": "string", "title": "글꼴 자료 ID (선택)", "description": "등록된 Font 자료를 고정합니다. 비워 두면 시스템 한글 글꼴을 사용합니다.", "pattern": "^(art_[A-Za-z0-9_-]+)?$", "maxLength": 128, "default": "" }
+    }
+  },
+  "binding_policy": { "workflow_inputs": "schema" },
+  "execution": { "kind": "local", "executor": "text-region", "revision": "text-region.v2", "provider": "local", "model_alias": "local.text-region" },
+  "editor": { "kind": "generic" },
+  "artifact_contract": { "primary_type": "Image", "schema_id": "image.text_region.v2", "input_roles": {}, "output_role": "text_layer" }
+}

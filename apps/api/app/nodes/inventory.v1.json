@@ -84,6 +84,8 @@
       "video.frame_apply",
       "video.frame_extract",
       "video.segment",
+      "video.excerpt",
+      "video.reframe",
       "audio.segment",
       "video.retime",
       "video.render",

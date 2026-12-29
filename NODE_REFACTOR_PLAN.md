@@ -826,3 +826,8 @@ Publish 후 Canvas는 잠그지 않는다. WorkflowVersion graph만 불변으로
 - 2026-12-17에 이미지 기반 아바타 세트를 Workflow 실행 계약 `character.generate@3`으로 추가했다. Registry의 공통 Character Executor와 Generic Inspector를 사용한다. 캐릭터 탭은 새 Draft를 작성하고 저장한 revision으로 실행한다. 자유 장면은 기존 `image.generate@1`을 사용한다. 이전 계약과의 차이 및 수동 Draft 교체 절차는 [아바타 생성 문서](docs/studio-character-generation.md#avatar-reference-set-v3)에 기록했다.
 
 - 2026-12-20에 생성 결과, 포즈, 외형을 비교하는 `image.pose_review@1`을 등록했다. 세 이미지 입력을 역할별로 검증하고 공통 Vision Executor와 Generic Inspector를 사용한다. 기존 `image.describe@1`과 `image.generate@1`의 계약 및 과거 실행은 유지한다. 새 Draft 구성과 검수 보고서의 출력 지정 방법은 [포즈 이미지 검수](docs/studio-character-generation.md#pose-review)에 기록했다.
+
+### 프로젝트 자동 편집
+
+- 원음을 유지하는 구간 추출은 `video.excerpt@1`, 세로 화면의 확대와 초점 배치는 `video.reframe@1`을 사용한다. 둘 다 독립적인 Workflow 실행 노드이며 로컬 FFmpeg를 사용한다. 무음 추출용 `video.segment@1`을 유지한다.
+- 검은 외곽선은 새 `image.text_region@2`의 `outline` 설정이다. 기존 `@1` 입력, 실행과 digest를 보존한다. [계약과 초안 교체 절차](docs/template-regions.md#외곽선과-세로-영상)를 참고한다.

@@ -1,0 +1,16 @@
+{
+  "schema_version": "node.definition.v1", "type_key": "video.excerpt", "contract_version": 1, "lifecycle": "ACTIVE",
+  "display": {"label": "원음 구간 추출", "description": "시작점부터 지정한 길이만큼 원본 영상과 첫 오디오를 함께 자릅니다. 무음 원본도 사용할 수 있습니다.", "category": "Video", "icon": "timeline", "cost_label": "$0.00", "keywords": ["trim", "excerpt", "audio"]},
+  "ports": {
+    "inputs": [{"key": "video", "type": "media.video.v1", "label": "원본 영상", "required": true}],
+    "outputs": [{"key": "video", "type": "media.video.v1", "label": "구간 영상"}]
+  },
+  "config_schema": {"type": "object", "additionalProperties": false, "required": ["start_ms", "duration_ms"], "properties": {
+    "start_ms": {"type": "integer", "minimum": 0, "maximum": 86400000, "default": 0, "title": "시작 (ms)", "x-workflow-input": {"enabled": true, "type": "integer"}},
+    "duration_ms": {"type": "integer", "minimum": 100, "maximum": 180000, "default": 3000, "title": "길이 (ms)", "x-workflow-input": {"enabled": true, "type": "integer"}}
+  }},
+  "binding_policy": {"workflow_inputs": "schema"},
+  "execution": {"kind": "local", "executor": "video-excerpt", "revision": "video-excerpt.v1", "provider": "local", "model_alias": "local.video-excerpt"},
+  "editor": {"kind": "generic"},
+  "artifact_contract": {"primary_type": "Video", "schema_id": "video.excerpt.v1", "input_roles": {"media.video.v1": "source_video"}, "output_role": "excerpt"}
+}

@@ -172,3 +172,11 @@ assert.equal(reviewTemplate.data.outputPorts[0].type, "data.text.v1");
 assert.equal(reviewTemplate.data.config.image_detail, "high");
 assert.ok(workflowTargets([{id:"review",data:reviewTemplate.data}],definitions).some(t=>t.path==="/config/instructions"));
 console.log("Registry pose review library, typed ports, generic editor and binding passed.");
+
+for (const [key, field, value] of [['video.excerpt','start_ms',0], ['video.reframe','zoom',1], ['image.text_region','outline',0]]) {
+  const data = genericContract(key);
+  assert.equal(data.config[field], value);
+  assert.ok(workflowTargets([{id:'clip',data}], definitions).some(t => t.path === '/config/'+field));
+}
+assert.equal(textRegion.contractVersion, 2);
+assert.equal(genericContract('video.excerpt').outputPorts[0].type, genericContract('video.reframe').inputPorts[0].type);
