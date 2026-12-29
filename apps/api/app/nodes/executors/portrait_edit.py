@@ -1,9 +1,21 @@
 """Independent time and framing transforms for video with optional synchronous audio."""
+
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
 
 from .media_segments import SegmentError, segment_revision, store_segment
-from .media_tools import media_duration_seconds, probe_media, run_media_command, video_stream, write_media_artifact
+from .media_tools import (
+    media_duration_seconds,
+    probe_media,
+    run_media_command,
+    video_stream,
+    write_media_artifact,
+)
+
+# A slate can fan out to many shots reading the same large source. Acquire before
+# loading bytes so the worker holds at most two of these transforms at a time.
+_render_slots = BoundedSemaphore(2)
 
 
 class VideoRenderError(RuntimeError):
@@ -22,31 +34,70 @@ def _transform(context, config, inputs, operation, filename):
         try:
             info = probe_media(path)
             stream = video_stream(info)
-            duration = round(float(stream.get("duration") or media_duration_seconds(info)) * 1000)
+            duration = round(
+                float(stream.get("duration") or media_duration_seconds(info)) * 1000
+            )
         except (RuntimeError, ValueError) as exc:
             raise SegmentError("원본 동영상을 읽을 수 없습니다.") from exc
         args, expected_ms = operation(path, duration, config)
         context.report_progress(20, "구간 영상 렌더링")
         try:
-            run_media_command([
-                "ffmpeg", "-v", "error", "-nostdin", *args, "-map", "0:v:0", "-map", "0:a:0?",
-                "-c:v", "libx264", "-threads", "3", "-preset", "veryfast", "-crf", "18",
-                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output),
-            ], timeout=600)
+            run_media_command(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    *args,
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:a:0?",
+                    "-c:v",
+                    "libx264",
+                    "-threads",
+                    "3",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "18",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-movflags",
+                    "+faststart",
+                    str(output),
+                ],
+                timeout=600,
+            )
             result = probe_media(output)
             frame = video_stream(result)
-            actual_ms = round(float(frame.get("duration") or media_duration_seconds(result)) * 1000)
+            actual_ms = round(
+                float(frame.get("duration") or media_duration_seconds(result)) * 1000
+            )
             has_audio = any(item["codec_type"] == "audio" for item in result["streams"])
             if abs(actual_ms - expected_ms) > 100 or (
-                not has_audio and any(item["codec_type"] == "audio" for item in info["streams"])
+                not has_audio
+                and any(item["codec_type"] == "audio" for item in info["streams"])
             ):
-                raise VideoRenderError("구간 길이 또는 오디오 스트림 검증에 실패했습니다.")
+                raise VideoRenderError(
+                    "구간 길이 또는 오디오 스트림 검증에 실패했습니다."
+                )
         except (ValueError, RuntimeError) as exc:
             raise VideoRenderError(str(exc)) from exc
         return store_segment(
-            context, config, output.read_bytes(), source=source, filename=filename, mime="video/mp4",
-            metadata={"duration_ms": actual_ms, "width": frame["width"], "height": frame["height"],
-                      "has_audio": has_audio, "renderer_revision": segment_revision(context.definition, config)},
+            context,
+            config,
+            output.read_bytes(),
+            source=source,
+            filename=filename,
+            mime="video/mp4",
+            metadata={
+                "duration_ms": actual_ms,
+                "width": frame["width"],
+                "height": frame["height"],
+                "has_audio": has_audio,
+                "renderer_revision": segment_revision(context.definition, config),
+            },
         )
 
 
@@ -55,8 +106,18 @@ def _extract(path, duration, config):
     if start + length > duration:
         raise SegmentError("추출 구간이 원본 길이를 초과합니다.")
     return [
-        "-ss", f"{start / 1000:.3f}", "-i", str(path), "-t", f"{length / 1000:.3f}",
-        "-vf", "fps=24,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:a", "aac", "-b:a", "160k",
+        "-ss",
+        f"{start / 1000:.3f}",
+        "-i",
+        str(path),
+        "-t",
+        f"{length / 1000:.3f}",
+        "-vf",
+        "fps=24,pad=ceil(iw/2)*2:ceil(ih/2)*2",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "160k",
     ], length
 
 
@@ -78,11 +139,13 @@ class ExcerptExecutor:
     runtime_revision = staticmethod(segment_revision)
 
     def execute(self, context, config, inputs):
-        return _transform(context, config, inputs, _extract, "excerpt.mp4")
+        with _render_slots:
+            return _transform(context, config, inputs, _extract, "excerpt.mp4")
 
 
 class ReframeExecutor:
     runtime_revision = staticmethod(segment_revision)
 
     def execute(self, context, config, inputs):
-        return _transform(context, config, inputs, _frame, "portrait.mp4")
+        with _render_slots:
+            return _transform(context, config, inputs, _frame, "portrait.mp4")
