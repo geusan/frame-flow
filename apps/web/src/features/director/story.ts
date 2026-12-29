@@ -40,7 +40,7 @@ export const projectHeader = z.object({
 });
 const job = z.object({
   id: z.string(),
-  kind: z.enum(["learn", "produce", "revise"]),
+  kind: z.enum(["learn", "produce", "revise", "replan"]),
   state: z.enum(["ready", "failed", "planning"]),
   stale: z.boolean(),
   summary: z.string(),
@@ -83,19 +83,18 @@ export type Episode = z.infer<typeof episode>;
 export type Job = z.infer<typeof job>;
 export type RuleState = Project["rules"][number]["state"];
 export type Settings = Pick<Header, "name" | "prompt" | "model_alias">;
+type Feedback = {
+  run_id: string;
+  start_ms: number;
+  end_ms: number;
+  feedback: string;
+  remember: boolean;
+};
 export type Order =
   | { kind: "produce"; materials: string[]; limit: number; brief: string }
   | { kind: "learn"; references: string[] }
-  | {
-      kind: "revise";
-      run_id: string;
-      start_ms: number;
-      end_ms: number;
-      feedback: string;
-      remember: boolean;
-      font_id: string | null;
-      reference: string | null;
-    };
+  | (Feedback & { kind: "replan" })
+  | (Feedback & { kind: "revise"; font_id: string | null; reference: string | null });
 
 export function timeline(item: Episode) {
   let offset = 0;
@@ -119,10 +118,11 @@ export function time(ms: number) {
       : "")
   );
 }
-export function rangeIssue(item: Episode, start: number, end: number) {
+export function rangeIssue(item: Episode, start: number, end: number, replan = false) {
   const shots = timeline(item);
   if (!(start >= 0 && end > start && end <= shots[shots.length - 1].end))
     return "영상 안에서 시작과 끝을 선택하세요.";
+  if (replan) return "";
   const points = [...new Set([0, ...shots.map((s) => s.end), start, end])].sort((a, b) => a - b);
   if (points.length > 12) return "최대 11개 장면까지 가능합니다. 장면 전체를 선택하세요.";
   if (points.some((p, i) => i > 0 && p - points[i - 1] < 100))

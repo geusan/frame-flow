@@ -69,15 +69,23 @@ class Slate(Strict):
     summary: str = Field(min_length=1, max_length=800)
 
 
-class Correction(Strict):
+class Lesson(Strict):
     rule: str = Field(min_length=1, max_length=500)
     condition: str = Field(min_length=1, max_length=300)
     role: Literal[
         "all", "hook", "context", "escalation", "reveal", "key_line", "ending"
     ]
+    replaces: list[Identifier] = Field(max_length=8)
+
+
+class Replanned(Lesson):
+    episode: Episode
+    summary: str = Field(min_length=1, max_length=800)
+
+
+class Correction(Lesson):
     look: Look
     caption: str | None = Field(max_length=40, pattern=r"^[^\r\n\t]*$")
-    replaces: list[Identifier] = Field(max_length=8)
 
 
 class ProjectSettings(Strict):
@@ -115,14 +123,21 @@ class Produce(Order):
     brief: str = Field(max_length=1500, default="")
 
 
-class Revise(Order):
+class Feedback(Order):
     run_id: Identifier
     start_ms: int = Field(ge=0)
     end_ms: int = Field(gt=0)
     feedback: str = Field(min_length=1, max_length=1500)
+    remember: bool = True
+
+
+class Replan(Feedback):
+    """Return to the original source pool to change selection and story order."""
+
+
+class Revise(Feedback):
     reference: Identifier | None = None
     font_id: Identifier | None = None
-    remember: bool = True
 
 
 def format_prompt(prompt, rules):
@@ -171,11 +186,23 @@ def timeline(episode):
         offset += scene.duration
 
 
+def changed_settings(episode, order, correction):
+    baseline = next(
+        scene.look for a, b, scene in timeline(episode) if a <= order.start_ms < b
+    )
+    return {
+        key: value
+        for key, value in correction.look.model_dump().items()
+        if getattr(baseline, key) != value
+    }
+
+
 def revise(episode: Episode, fonts, order: Revise, correction: Correction):
     """Split only affected intervals. Preserve source time, audio, and unrelated editorial choices."""
     if not 0 <= order.start_ms < order.end_ms <= episode.duration:
         raise DirectionError("수정 구간이 완성 영상의 범위를 벗어납니다.")
     scenes, result_fonts = [], []
+    changes = changed_settings(episode, order, correction)
     for i, (a, b, scene) in enumerate(timeline(episode)):
         boundaries = sorted(
             {a, b, *[x for x in (order.start_ms, order.end_ms) if a < x < b]}
@@ -191,7 +218,7 @@ def revise(episode: Episode, fonts, order: Revise, correction: Correction):
                 start_ms=scene.start_ms + start - a, end_ms=scene.start_ms + end - a
             )
             if start >= order.start_ms and end <= order.end_ms:
-                data["look"] = correction.look
+                data["look"].update(changes)
                 data["rules"] = [
                     key for key in data["rules"] if key not in correction.replaces
                 ]

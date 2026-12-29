@@ -11,6 +11,7 @@ from app.director.story import (
     DirectionError,
     Episode,
     Format,
+    Replanned,
     Revise,
     Slate,
     revise,
@@ -100,6 +101,28 @@ def test_template_capacity_and_inputs():
     assert values["cut10_start_ms"] == 2000
 
 
+def test_correction_across_cuts_preserves_distinct_framing_and_captions():
+    original = Episode.model_validate(
+        episode(
+            scene(),
+            scene(start=900, end=1400, look=LOOK | {"zoom": 2}, caption="Second"),
+        )
+    )
+    order = Revise(
+        request_id="edit",
+        revision=2,
+        run_id="a",
+        start_ms=300,
+        end_ms=900,
+        feedback="테두리",
+    )
+    edited, fonts = revise(original, ["a", "b"], order, correction())
+    assert [s.look.outline for s in edited.scenes] == [2, 8, 8, 2]
+    assert [s.look.zoom for s in edited.scenes] == [1, 1, 2, 2]
+    assert [s.caption for s in edited.scenes] == ["Test", "Test", "Second", "Second"]
+    assert fonts == ["a", "a", "b", "b"]
+
+
 def wait(client, path):
     for _ in range(180):
         job = client.get(path).json()["jobs"][0]
@@ -142,6 +165,26 @@ def test_production_feedback_and_reuse(client, tmp_path, monkeypatch):
         if kind == "revise":
             assert media[0][2] == (500, 1000)
             return correction(), [1000], "edit"
+        if kind == "replan":
+            assert [m[1].id for m in media] == clips
+            assert context["episode"]["scenes"][0]["source"] == 0
+            assert context["range_ms"] == [500, 1000]
+            assert len(context["examples"]) == calls.count("replan") - 1
+            assert "검은 테두리" not in context["format"]
+            return (
+                Replanned(
+                    episode=episode(
+                        scene(1, "hook", 600, 1300, caption=""), scene(0, "ending")
+                    ),
+                    summary="다른 단서를 먼저 배치",
+                    role="hook",
+                    rule="결과를 숨기고 단서로 시작",
+                    condition="추리",
+                    replaces=[],
+                ),
+                [1500, 1500],
+                "replan",
+            )
         assert "반전이 있는 릴스" in context["format"]
         rules = [r["id"] for r in context["examples"]]
         if rules:
@@ -228,6 +271,25 @@ def test_production_feedback_and_reuse(client, tmp_path, monkeypatch):
         == 200
     )
     assert rule["rule"] not in client.get(path).json()["format_prompt"]
+    recut = edit | {
+        "request_id": "e",
+        "revision": 4,
+        "feedback": "결말이 너무 일찍 나왔어",
+    }
+    assert client.post(path + "/replan", json=recut).status_code == 202
+    recut_result = wait(client, path)["episodes"][0]
+    assert recut_result["materials"] == clips
+    assert recut_result["plan"]["scenes"][0]["source"] == 1
+    assert "결과를 숨기고 단서로 시작" in client.get(path).json()["format_prompt"]
+    assert (
+        client.post(
+            path + "/replan",
+            json=recut | {"revision": 5, "request_id": "f", "remember": False},
+        ).status_code
+        == 202
+    )
+    wait(client, path)
+    assert len(client.get(path).json()["rules"]) == 2
 
 
 def test_bad_material_and_paid_failure(client, tmp_path, monkeypatch):

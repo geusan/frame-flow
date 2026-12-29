@@ -46,6 +46,8 @@ test("feedback times refer to the edited video even when the source order change
     assert.ok(rangeIssue(episode, a, b));
   const full = { ...episode, plan: { ...episode.plan, scenes: Array(11).fill(intro) } };
   assert.ok(rangeIssue(full, 0, 300));
+  assert.equal(rangeIssue(full, 0, 300, true), "");
+  assert.ok(rangeIssue(full, -1, 300, true));
   assert.equal(rangeIssue(full, 0, 55000), "");
 });
 

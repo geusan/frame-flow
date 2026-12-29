@@ -4,11 +4,12 @@ import asyncio
 from datetime import UTC, timedelta
 
 from sqlalchemy import select, update
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from ..billing import request_cost_scope, run_cost_owner, summarize_receipts
 from ..database import (
     ArtifactRecord,
+    CanvasNodeRunRecord,
     CanvasRunRecord,
     DirectorJob,
     DirectorProject,
@@ -25,10 +26,12 @@ from .story import (
     Episode,
     Learn,
     Produce,
+    Replan,
     Revise,
+    Slate,
+    changed_settings,
     format_prompt,
     revise,
-    timeline,
     validate_slate,
 )
 from .workflows import edit_template, template_version
@@ -189,7 +192,14 @@ def detail(key):
             r.id: r
             for r in db.scalars(
                 select(CanvasRunRecord)
-                .options(selectinload(CanvasRunRecord.node_runs))
+                .options(
+                    load_only(CanvasRunRecord.status, CanvasRunRecord.progress),
+                    selectinload(CanvasRunRecord.node_runs).load_only(
+                        CanvasNodeRunRecord.canvas_node_id,
+                        CanvasNodeRunRecord.output_artifact_ids,
+                        CanvasNodeRunRecord.error,
+                    ),
+                )
                 .where(CanvasRunRecord.id.in_(run_ids))
             )
         }
@@ -297,19 +307,20 @@ def _media(db, key, order):
         <= Episode.model_validate(previous["plan"]).duration
     ):
         raise DirectionError("수정 구간이 영상 범위를 벗어납니다.")
+    sources = [_source(db, aid) for aid in previous["materials"]]
+    if isinstance(order, Replan):
+        return [("material", source, None) for source in sources], previous
     if order.font_id:
         font = db.get(ArtifactRecord, order.font_id)
         if not font or font.type != "Font" or font.schema_id != "font.face.v1":
             raise DirectionError("등록된 글꼴을 선택하세요.")
-    for aid in previous["materials"]:
-        _source(db, aid)
     media = [("edit", db.get(ArtifactRecord, output), (order.start_ms, order.end_ms))]
     if order.reference:
         media.append(("reference", _reference(db, order.reference), None))
     return media, previous
 
 
-ORDERS = {"learn": Learn, "produce": Produce, "revise": Revise}
+ORDERS = {"learn": Learn, "produce": Produce, "revise": Revise, "replan": Replan}
 
 
 def submit(key, kind, order):
@@ -374,7 +385,7 @@ def _plan(job_id):
         order = ORDERS[job.kind].model_validate(job.order)
         media, previous = _media(db, job.project_id, order)
         examples = [
-            {"role": r["role"], "look": r["look"], "id": r["id"]}
+            {"role": r["role"], "changes": r["changes"], "id": r["id"]}
             for r in job.snapshot["rules"]
         ]
         context = {"format": job.snapshot["format_prompt"], "examples": examples}
@@ -402,6 +413,21 @@ def _plan(job_id):
     return order, decision, previous, durations, response
 
 
+def _edition(episode, materials, rules):
+    """Later matching edits win within a priority. Confirmed rules always come last."""
+    fonts = []
+    ranked = sorted(rules, key=lambda r: r["state"] == "confirmed")
+    for scene in episode.scenes:
+        font, overrides = "", {}
+        for rule in ranked:
+            if rule["id"] in scene.rules:
+                overrides.update(rule["changes"])
+                font = rule["font_id"] or font
+        scene.look = scene.look.model_copy(update=overrides)
+        fonts.append(font)
+    return episode, materials, fonts
+
+
 def _apply(project, job, order, decision, previous, durations):
     rules = job.snapshot["rules"]
     if isinstance(order, Learn):
@@ -415,59 +441,44 @@ def _apply(project, job, order, decision, previous, durations):
     if isinstance(order, Produce):
         validate_slate(decision, durations, order.limit, rules)
         job.summary = decision.summary
-        jobs = []
-        for episode in decision.episodes:
-            for scene in episode.scenes:
-                # Only copy properties that the original correction actually changed.
-                overrides = {}
-                for rule in sorted(rules, key=lambda r: r["state"] == "confirmed"):
-                    if rule["id"] in scene.rules:
-                        overrides.update(rule.get("changes", {}))
-                scene.look = scene.look.model_copy(update=overrides)
-            fonts = [
-                next(
-                    (
-                        r["font_id"]
-                        for r in reversed(rules)
-                        if r["id"] in s.rules and r["font_id"]
-                    ),
-                    "",
-                )
-                for s in episode.scenes
-            ]
-            jobs.append((episode, order.materials, fonts))
-        return jobs, None
-    episode, fonts = revise(
-        Episode.model_validate(previous["plan"]), previous["fonts"], order, decision
-    )
-    job.summary = decision.rule
+        return [
+            _edition(episode, order.materials, rules) for episode in decision.episodes
+        ], None
+
+    original = Episode.model_validate(previous["plan"])
+    replaces = [key for key in decision.replaces if any(r["id"] == key for r in rules)]
+    if isinstance(order, Replan):
+        episode = decision.episode
+        for scene in episode.scenes:
+            scene.rules = [key for key in scene.rules if key not in replaces]
+        validate_slate(
+            Slate(episodes=[episode], summary=decision.summary), durations, 1, rules
+        )
+        episode, _, fonts = _edition(episode, previous["materials"], rules)
+        job.summary = decision.summary
+        changes = {}
+    else:
+        episode, fonts = revise(original, previous["fonts"], order, decision)
+        changes = changed_settings(original, order, decision)
+        job.summary = decision.rule
     rule = None
     if order.remember:
-        decision.replaces = [
-            key for key in decision.replaces if any(r["id"] == key for r in rules)
-        ]
-        target = next(
-            scene
-            for a, b, scene in timeline(Episode.model_validate(previous["plan"]))
-            if a <= order.start_ms < b
-        )
-        rule = dict(
-            changes={
-                k: v
-                for k, v in decision.look.model_dump().items()
-                if v != getattr(target.look, k)
-            },
-            id=new_id("rule"),
-            state="candidate",
-            job_id=job.id,
-            source_run=order.run_id,
-            start_ms=order.start_ms,
-            end_ms=order.end_ms,
-            feedback=order.feedback,
-            reference=order.reference,
-            font_id=order.font_id,
-            **decision.model_dump(),
-        )
+        rule = {
+            "changes": changes,
+            "id": new_id("rule"),
+            "state": "candidate",
+            "job_id": job.id,
+            "source_run": order.run_id,
+            "start_ms": order.start_ms,
+            "end_ms": order.end_ms,
+            "feedback": order.feedback,
+            "reference": order.reference if isinstance(order, Revise) else None,
+            "font_id": order.font_id if isinstance(order, Revise) else None,
+            "role": decision.role,
+            "condition": decision.condition,
+            "rule": decision.rule,
+            "replaces": replaces,
+        }
     return [(episode, previous["materials"], fonts)], rule
 
 

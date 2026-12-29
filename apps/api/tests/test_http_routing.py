@@ -78,6 +78,7 @@ PROJECT_OPERATIONS = {
     ("POST", "/projects/{key}/learn"),
     ("POST", "/projects/{key}/produce"),
     ("POST", "/projects/{key}/revise"),
+    ("POST", "/projects/{key}/replan"),
 }
 
 ARTIFACT_OPERATIONS = {

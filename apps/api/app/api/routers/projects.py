@@ -7,6 +7,7 @@ from ...director.story import (
     Learn,
     Produce,
     ProjectSettings,
+    Replan,
     Revise,
 )
 
@@ -74,3 +75,8 @@ def produce(key: str, payload: Produce, tasks: BackgroundTasks):
 @router.post("/{key}/revise", status_code=202)
 def revise(key: str, payload: Revise, tasks: BackgroundTasks):
     return _queue(tasks, key, "revise", payload)
+
+
+@router.post("/{key}/replan", status_code=202)
+def replan(key: str, payload: Replan, tasks: BackgroundTasks):
+    return _queue(tasks, key, "replan", payload)

@@ -20,7 +20,8 @@ function Review({ studio, item, select }: { studio: Studio; item: Episode; selec
   const [reference, setReference] = useState("");
   const [font, setFont] = useState("");
   const [remember, setRemember] = useState(true);
-  const error = rangeIssue(item, start, end);
+  const [replan, setReplan] = useState(false);
+  const error = rangeIssue(item, start, end, replan);
   function jump(a: number, b: number) {
     setStart(a);
     setEnd(b);
@@ -130,32 +131,53 @@ function Review({ studio, item, select }: { studio: Studio; item: Episode; selec
             </Button>
           </div>
           {error && <p role="alert">{error}</p>}
+          <NativeSelect
+            aria-label="수정 방식"
+            value={replan ? "replan" : "revise"}
+            onChange={(e) => setReplan(e.target.value === "replan")}
+          >
+            <option value="revise">선택 구간의 화면과 자막 수정</option>
+            <option value="replan">원본에서 장면을 다시 골라 구성 변경</option>
+          </NativeSelect>
           <Textarea
             aria-label="구간 피드백"
             rows={2}
-            placeholder="예) 정체를 밝히는 순간에 화면을 확대하고 검은 테두리로 자막을 강조해 줘"
+            placeholder={
+              replan
+                ? "예) 정답이 너무 빨리 나와. 먼저 단서를 보여주고 마지막에 정체를 밝혀 줘"
+                : "예) 정체를 밝히는 순간에 화면을 확대하고 검은 테두리로 자막을 강조해 줘"
+            }
             maxLength={1500}
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
           />
-          <p>화면 확대와 초점, 한 줄 자막의 문구·색·크기·위치·검정 외곽선을 바꿀 수 있어요.</p>
-          <div className="director-pair">
-            <NativeSelect aria-label="강조 글꼴" value={font} onChange={(e) => setFont(e.target.value)}>
-              <option value="">현재 글꼴 유지</option>
-              {assets.fonts.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </NativeSelect>
-            <Input
-              placeholder="참고 영상 URL (선택)"
-              aria-label="피드백 참고 영상 URL"
-              type="url"
-              value={reference}
-              onChange={(e) => setReference(e.target.value)}
-            />
-          </div>
+          {replan ? (
+            <p>
+              선택 구간에 대한 의견을 바탕으로 원본 소재를 다시 분석합니다. 영상 전체의 순서와 길이가 달라질
+              수 있어요.
+            </p>
+          ) : (
+            <>
+              <p>화면 확대와 초점, 한 줄 자막의 문구·색·크기·위치·검정 외곽선을 바꿀 수 있어요.</p>
+              <div className="director-pair">
+                <NativeSelect aria-label="강조 글꼴" value={font} onChange={(e) => setFont(e.target.value)}>
+                  <option value="">현재 글꼴 유지</option>
+                  {assets.fonts.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <Input
+                  placeholder="참고 영상 URL (선택)"
+                  aria-label="피드백 참고 영상 URL"
+                  type="url"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                />
+              </div>
+            </>
+          )}
           <div className="director-between">
             <label className="director-check">
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
@@ -166,18 +188,14 @@ function Review({ studio, item, select }: { studio: Studio; item: Episode; selec
               disabled={!!error || !feedback.trim()}
               onClick={() =>
                 void act(async () => {
-                  const ref = reference.trim() ? await api.importReference(reference) : null;
-                  await submit({
-                    kind: "revise",
-                    run_id: item.run_id,
-                    start_ms: start,
-                    end_ms: end,
-                    feedback,
-                    remember,
-                    font_id: font || null,
-                    reference: ref,
-                  });
-                  if (ref) void studio.loadAssets();
+                  const note = { run_id: item.run_id, start_ms: start, end_ms: end, feedback, remember };
+                  if (replan) {
+                    await submit({ ...note, kind: "replan" });
+                  } else {
+                    const ref = reference.trim() ? await api.importReference(reference) : null;
+                    await submit({ ...note, kind: "revise", font_id: font || null, reference: ref });
+                    if (ref) void studio.loadAssets();
+                  }
                   select("");
                 })
               }
@@ -191,7 +209,7 @@ function Review({ studio, item, select }: { studio: Studio; item: Episode; selec
   );
 }
 
-const action = { produce: "자동 제작", learn: "포맷 학습", revise: "구간 수정" };
+const action = { produce: "자동 제작", learn: "포맷 학습", revise: "구간 수정", replan: "구성 변경" };
 
 function History({ job, select, selected }: { job: Job; select: (id: string) => void; selected: string }) {
   return (
