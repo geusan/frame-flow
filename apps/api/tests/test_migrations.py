@@ -36,7 +36,8 @@ def test_alembic_upgrade_head_supports_the_default_sqlite_installation(tmp_path)
     assert {"asset_library", "asset_library_tags", "asset_library_stacks", "asset_library_collections", "asset_library_collection_members"} <= tables
     assert {"profile", "look_description"} <= character_columns
     assert "youtube_sessions" in tables
-    assert version == "0021"
+    assert {"director_projects", "director_jobs"} <= tables
+    assert version == "0022"
 
 
 def test_youtube_account_migration_keeps_single_channel_sessions(tmp_path):

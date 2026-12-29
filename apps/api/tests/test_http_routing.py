@@ -5,6 +5,7 @@ from app.api.routers.canvases import router as canvases_router
 from app.api.routers.fonts import router as fonts_router
 from app.api.routers.formats import router as formats_router
 from app.api.routers.generation import router as generation_router
+from app.api.routers.projects import router as projects_router
 from app.api.routers.references import router as references_router
 from app.api.routers.runs import router as runs_router
 from app.api.routers.settings import router as settings_router
@@ -67,6 +68,18 @@ RUN_OPERATIONS = {
     ("POST", "/node-runs/{node_run_id}/select"),
 }
 
+PROJECT_OPERATIONS = {
+    ("GET", "/projects"),
+    ("POST", "/projects"),
+    ("GET", "/projects/{key}"),
+    ("PATCH", "/projects/{key}"),
+    ("PATCH", "/projects/{key}/rules/{rule_id}"),
+    ("POST", "/projects/{key}/jobs/{job_id}/release"),
+    ("POST", "/projects/{key}/learn"),
+    ("POST", "/projects/{key}/produce"),
+    ("POST", "/projects/{key}/revise"),
+}
+
 ARTIFACT_OPERATIONS = {
     ("GET", "/asset-library/page"),
     ("PATCH", "/asset-library/items"),
@@ -78,6 +91,8 @@ ARTIFACT_OPERATIONS = {
     ("GET", "/artifacts"),
     ("GET", "/artifacts/page"),
     ("GET", "/characters"),
+    ("GET", "/characters/{character_id}/poses"),
+    ("POST", "/characters/{character_id}/poses"),
     ("PATCH", "/characters/{character_id}/library"),
     ("POST", "/characters/{character_id}/lora-training"),
     ("GET", "/characters/{character_id}/lora-training"),
@@ -232,6 +247,15 @@ def test_run_router_is_registered_once_in_the_http_app() -> None:
             registered_method == method and registered_path == path
             for registered_method, registered_path, _ in operations
         ) == 1
+
+
+def test_project_router_owns_project_routes_and_is_registered_once() -> None:
+    routes = _operations(projects_router.routes)
+    assert {(m, p) for m, p, _ in routes} == PROJECT_OPERATIONS
+    assert {module for _, _, module in routes} == {"app.api.routers.projects"}
+    mounted = [(m, p) for m, p, _ in _operations(app.routes)]
+    for operation in PROJECT_OPERATIONS:
+        assert mounted.count(operation) == 1
 
 
 def test_artifact_endpoints_are_owned_by_the_artifact_router() -> None:
