@@ -38,8 +38,6 @@ class FakeClient:
     ("google.text.3.5-flash-lite", "gemini-3.5-flash-lite"),
     ("google.text.3.1-pro-preview", "gemini-3.1-pro-preview"),
     ("google.text.3.1-flash-lite", "gemini-3.1-flash-lite"),
-    ("google.text.2.5-flash", "gemini-2.5-flash"),
-    ("google.text.2.5-flash-lite", "gemini-2.5-flash-lite"),
 ])
 def test_selectable_google_text_models_resolve_to_current_model_ids(
     logical_alias: str,
@@ -431,7 +429,7 @@ def test_gemini_format_extractor_parses_real_structured_contract():
 
 
 @pytest.mark.parametrize("version", ["3", "2.1"])
-def test_nano_banana_image_endpoint_and_request(monkeypatch, version):
+def test_nano_banana_image_endpoint_and_request(client, monkeypatch, version):
     from app.providers_google import GoogleProviderError
 
     clients, calls, costs = [], [], []
@@ -471,7 +469,8 @@ def test_nano_banana_image_endpoint_and_request(monkeypatch, version):
     with pytest.raises(GoogleProviderError, match="one image"):
         image.generate(prompt="portrait", logical_model=alias, candidate_count=2)
     assert len(calls) == len(costs) == 2
-    image.generate(prompt="portrait", logical_model="google.image.fast", seed=42)
-    assert calls[-1][0] == "us-central1" and calls[-1][1]["config"].seed == 42
+    with pytest.raises(GoogleProviderError, match="us-central1"):
+        image.generate(prompt="portrait", logical_model="google.image.fast", seed=42)
+    assert len(calls) == len(costs) == 2
     assert [item["location"] for item in clients] == ["us-central1", "global"]
     assert clients[-1]["http_options"].api_version == "v1"

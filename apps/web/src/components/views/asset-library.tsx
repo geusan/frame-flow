@@ -192,8 +192,10 @@ function SceneSearchDialog({ asset, onClose, onCaptured }: { asset: ArtifactList
   const videoRef = useRef<VideoPlayerHandle>(null);
   const videoStageRef = useRef<HTMLDivElement>(null);
   const [prompt, setPrompt] = useState("");
-  const [provider, setProvider] = useState<SceneSearchProvider>("google");
-  const [modelAlias, setModelAlias] = useState("google.text.3.6-flash");
+  const [preferredProvider, setProvider] = useState<SceneSearchProvider>("google");
+  const provider = sceneSearchModels[preferredProvider].length ? preferredProvider : sceneSearchModels.google.length ? "google" : "openai";
+  const [preferredModel, setModelAlias] = useState("google.text.3.6-flash");
+  const modelAlias = sceneSearchModels[provider].find(model => model.value === preferredModel)?.value ?? sceneSearchModels[provider][0]?.value ?? "";
   const [result, setResult] = useState<SceneSearchResult | null>(null);
   const [selected, setSelected] = useState<SceneSearchCandidate | null>(null);
   const [searching, setSearching] = useState(false);
@@ -315,8 +317,8 @@ function SceneSearchDialog({ asset, onClose, onCaptured }: { asset: ArtifactList
               <Button type="submit" disabled={searching || !prompt.trim() || !sceneSearchModels[provider].some((model) => model.value === modelAlias)}>{searching ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}{searching ? "Searching…" : "Search"}</Button>
             </form>
             <div className="scene-search-model-settings">
-              <label><span>Provider</span><select value={provider} disabled={!models.length} onChange={(event) => { const nextProvider = event.target.value as SceneSearchProvider; setProvider(nextProvider); setModelAlias(sceneSearchModels[nextProvider][0]?.value ?? ""); setResult(null); setSelected(null); }}><option value="google">Google</option><option value="openai">OpenAI</option></select></label>
-              <label><span>Model</span><select value={modelAlias} disabled={!sceneSearchModels[provider].length} onChange={(event) => { setModelAlias(event.target.value); setResult(null); setSelected(null); }}>{!sceneSearchModels[provider].length && <option value={modelAlias}>{modelsError ? "Models unavailable" : "Loading models…"}</option>}{sceneSearchModels[provider].map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}</select></label>
+              <label><span>Provider</span><select value={provider} disabled={!models.length} onChange={(event) => { const nextProvider = event.target.value as SceneSearchProvider; setProvider(nextProvider); setModelAlias(sceneSearchModels[nextProvider][0]?.value ?? ""); setResult(null); setSelected(null); }}><option value="google" disabled={!sceneSearchModels.google.length}>Google</option><option value="openai" disabled={!sceneSearchModels.openai.length}>OpenAI</option></select></label>
+              <label><span>Model</span><select value={modelAlias} disabled={!sceneSearchModels[provider].length} onChange={(event) => { setModelAlias(event.target.value); setResult(null); setSelected(null); }}>{!sceneSearchModels[provider].length && <option value={modelAlias}>{modelsError || models.length ? "사용 가능한 모델 없음" : "Loading models…"}</option>}{sceneSearchModels[provider].map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}</select></label>
             </div>
             {result && <div className="scene-search-provider"><span>{result.provider} · {result.model_alias} → {result.exact_model_id}</span><code>{result.provider_request_id}</code></div>}
             {(error || modelsError) && <div className="scene-search-error">{error || modelsError}</div>}

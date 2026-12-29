@@ -225,7 +225,11 @@ def list_model_aliases(
         if not families or any(alias.startswith(prefix) for prefix in families)
     ]
     if definition and not families:
-        aliases = [definition.execution.model_alias]
+        fixed = definition.execution.model_alias
+        if definition.execution.kind == "provider" and not fixed.startswith("local."):
+            aliases = [fixed] if fixed in aliases else []
+        else:
+            aliases = [fixed]
     return {
         "models": [
             {

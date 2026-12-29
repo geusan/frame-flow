@@ -89,6 +89,7 @@ import { SearchField } from "@/components/shared/search-field";
 import { CharacterViewGallery } from "@/components/characters/character-view-gallery";
 import { ImageOutputGallery } from "@/components/media/image-output-gallery";
 import { MediaDownloadButton } from "@/components/media/media-download-button";
+import { CanvasVideoFolders } from "@/components/assets/video-folder-picker";
 import { ModelPreview } from "@/components/media/model-preview";
 import { modelPreviewUrl } from "@/features/nodes/model-preview";
 import { ReferenceResultDetail } from "@/components/views/reference-results-view";
@@ -97,13 +98,15 @@ import { DrawingCanvasDialog } from "@/features/workflows/components/drawing-can
 import { outputReachability } from "@/features/workflows/draft-contract";
 import { WorkflowInputsPanel } from "@/features/workflows/components/workflow-inputs-panel";
 import { latestNodeTemplates, nodeTemplateFromDefinition, nodeHumanGateMode } from "@/features/nodes/contracts";
+import { modelSelectionError, newNodeData } from "@/features/nodes/model-options";
+import { useModelRegistry } from "@/lib/use-model-registry";
 import { migrateStoredGraph } from "@/features/nodes/legacy-canvas-loader";
 import { canApplyExperiment, canRestoreExperiment } from "@/features/nodes/experiment-restore";
 import { materializedConfig, deserializeCanvasDocument, serializeCanvasDocument } from "@/features/nodes/canvas-document-adapter";
 import { NodeInspectorEditor } from "@/features/nodes/node-inspector-editor";
 import { nodeConnectionCompatible, targetPortContract } from "@/features/nodes/port-contracts";
 import { CanvasNodeStatus, NodeActionsContext, icons, httpUrl, nodeTypes, storedAssetOutput, type CanvasSpaceHoldRequest, type NodeActions } from "@/features/workflows/components/workflow-node";
-import { API_BASE, frameflowApi, type ArtifactListItem, type CanvasRunRecord, type CharacterRecord, type ExperimentRun, type ModelRecord, type NodeDefinitionRecord, type NodePortTypeRegistryRecord, type ProjectSkillRecord, type WorkflowDraftContract, type WorkflowInputDefinition } from "@/lib/api";
+import { API_BASE, frameflowApi, type ArtifactListItem, type CanvasRunRecord, type CharacterRecord, type ExperimentRun, type NodeDefinitionRecord, type NodePortTypeRegistryRecord, type ProjectSkillRecord, type WorkflowDraftContract, type WorkflowInputDefinition } from "@/lib/api";
 
 const BACKUP_STORAGE_PREFIX = "frameflow.canvas.backup";
 const EDGE_TYPE = "adaptive";
@@ -486,7 +489,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
   const [projectSkills, setProjectSkills] = useState<ProjectSkillRecord[]>([]);
   const [nodeDefinitions, setNodeDefinitions] = useState<NodeDefinitionRecord[]>([]);
   const [portTypeRegistry, setPortTypeRegistry] = useState<NodePortTypeRegistryRecord>(EMPTY_PORT_TYPE_REGISTRY);
-  const [models, setModels] = useState<ModelRecord[]>([]);
+  const { models } = useModelRegistry();
   const [registryTemplates, setRegistryTemplates] = useState<NodeTemplate[]>([]);
   const selectedNodeId = useStudioStore((state) => state.selectedNodeId);
   const selectNode = useStudioStore((state) => state.selectNode);
@@ -682,14 +685,12 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       frameflowApi.listExperiments(canvasId, undefined, 100).catch(() => []),
       frameflowApi.listNodeDefinitions().catch(() => []),
       frameflowApi.listNodePortTypes().catch(() => EMPTY_PORT_TYPE_REGISTRY),
-      frameflowApi.listModels().catch(() => []),
-    ]).then(([document, experiments, definitions, availablePortTypes, availableModels]) => {
+    ]).then(([document, experiments, definitions, availablePortTypes]) => {
       if (!active) return;
       const manifestTemplates = latestNodeTemplates(definitions, availablePortTypes);
       const templates = [...canvasElementTemplates, ...definitions.map((definition) => nodeTemplateFromDefinition(definition, availablePortTypes))];
       setNodeDefinitions(definitions);
       setPortTypeRegistry(availablePortTypes);
-      setModels(availableModels);
       setRegistryTemplates(manifestTemplates);
       const flow = document.document ? deserializeCanvasDocument(document.document, definitions, availablePortTypes) : { nodes: document.nodes as StudioFlowNode[], edges: document.edges as Edge[] };
       const migrated = migrateStoredGraph(
@@ -945,6 +946,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     const targetPosition = position || pickerInsertPosition ? basePosition : { x: basePosition.x + (sequence % 4) * 34, y: basePosition.y + (sequence % 3) * 30 };
     const node = createNodeFromTemplate(templateId, targetPosition, sequence, [...canvasElementTemplates, ...registryTemplates]);
     if (!node) return;
+    node.data = newNodeData(node.data, nodeDefinitions, models);
     pushHistory();
     setNodes((current) => [...current, node]);
     selectNode(node.id);
@@ -954,7 +956,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     setPickerInsertPosition(null);
     markUnsaved();
     notify(`${node.data.label} 노드를 추가했습니다.`, "success");
-  }, [markUnsaved, notify, pickerInsertPosition, pushHistory, registryTemplates, screenToFlowPosition, selectNode, setInspectorOpen, setNodes]);
+  }, [markUnsaved, models, nodeDefinitions, notify, pickerInsertPosition, pushHistory, registryTemplates, screenToFlowPosition, selectNode, setInspectorOpen, setNodes]);
 
   const handleDrop = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -1302,18 +1304,18 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
     if (!definition) return "노드 정의를 확인하세요.";
     if (editingError && node.id === selectedNodeId) return editingError;
     if (links.some((edge) => edge.target === node.id && !registryConnectionCompatible(edge, graph))) return "호환되지 않는 입력 연결을 확인하세요.";
-    return stepInputError(node, graph, links) ?? configError(definition, materializedConfig(node, definition));
-  }, [editingError, selectedNodeId, nodeDefinitions, registryConnectionCompatible]);
+    return modelSelectionError(node.data, models) ?? stepInputError(node, graph, links) ?? configError(definition, materializedConfig(node, definition));
+  }, [editingError, models, selectedNodeId, nodeDefinitions, registryConnectionCompatible]);
   const graphErrors = useCallback(() => {
     const errors = validateGraph(nodesRef.current, edgesRef.current, registryConnectionCompatible);
     if (editingError) errors.push(editingError);
     for (const node of nodesRef.current) {
       const definition = nodeDefinitions.find((item) => item.type_key === node.data.key && item.contract_version === (node.data.contractVersion ?? 1));
-      const error = definition && configError(definition, materializedConfig(node, definition));
+      const error = definition && (modelSelectionError(node.data, models) ?? configError(definition, materializedConfig(node, definition)));
       if (error) errors.push(`${node.data.label} · ${error}`);
     }
     return errors;
-  }, [editingError, nodeDefinitions, registryConnectionCompatible]);
+  }, [editingError, models, nodeDefinitions, registryConnectionCompatible]);
 
   const runStep = useCallback(async (nodeId: string, automatic = false): Promise<boolean> => {
     const node = nodesRef.current.find((candidate) => candidate.id === nodeId);
@@ -1943,6 +1945,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
           <NodeFailure node={selectedNode} />
           <div className="inspector-content">
             <NodeResult node={selectedNode} />
+            <CanvasVideoFolders data={selectedNode.data} />
             <InputConnections node={selectedNode} nodes={nodes} edges={edges} selectSource={selectInputSource} disconnect={disconnectInput} locked={locked} />
             <InspectorContext.Provider value={{ nodeId: selectedNode.id, contract: workflowDefinitionId ? draftContract : undefined,
               expose: exposeWorkflowInput, manage: () => setInputsPanelOpen(true), report: reportFieldError }}>
@@ -1971,7 +1974,9 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
             </Button>
           </div>}
           {selectedNode.data.executable !== false && !waitingForApproval && <div className="inspector-run">
-            {selectedInputError ? <p className="step-run-help has-error" role="status">{selectedInputError}</p> :
+            {selectedInputError ? <p className="step-run-help has-error" role="status">
+              {selectedInputError === modelSelectionError(selectedNode.data, models) ? "모델 설정을 확인하세요." : selectedInputError}
+            </p> :
               showEstimate && !locked && <small>예상 비용 · {estimate}</small>}
             <Button className="step-run-button" type="button" onClick={() => void runStep(selectedNode.id)} disabled={locked || !!selectedInputError}>
               {selectedBusy ? <><RefreshCw className="spin" size={15} /> 실행 대기 또는 진행 중</> : <><Play size={14} fill="currentColor" />
@@ -2036,6 +2041,7 @@ function EditableCanvas({ canvasId, nodeDetailId, onOpenNodeDetail, onCloseNodeD
       </Dialog>
       <WorkflowInputsPanel
         open={inputsPanelOpen}
+        models={models}
         contract={draftContract}
         nodes={nodes}
         edges={edges}

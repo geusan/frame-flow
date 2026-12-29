@@ -33,6 +33,7 @@ from .domain import (
     utc_now,
 )
 from .nodes import node_registry
+from .model_catalog import execution_model
 from .nodes.human_gates import human_gate_mode
 from .nodes.port_types import port_type_registry
 from .project_skills import snapshot_skill_parameters
@@ -411,6 +412,30 @@ def compile_canvas_version(db: Session, canvas: CanvasRecord) -> CompiledWorkflo
     _validate_graph_ports(graph)
     graph_nodes = {node["id"]: node for node in graph["nodes"]}
     _validate_bindings(bindings, input_schema, graph_nodes)
+    # Check only reachable constants and defaults. A required binding replaces
+    # its draft value at run time and has no default to check here.
+    from .experiments import resolve_model
+    model_inputs = {
+        binding["target"]["node_id"]: binding["value"]["key"]
+        for binding in bindings["bindings"]
+        if binding["target"]["path"] == "/config/model_alias" and binding["value"]["kind"] == "input"
+    }
+    defaults = {item["key"]: item.get("default") for item in input_schema["inputs"]}
+    for node in graph["nodes"]:
+        definition = node_registry.get(node["type_key"], node["contract_version"])
+        if definition.execution.kind not in {"provider", "composite"}:
+            continue
+        parameters = node["config"]
+        if node["id"] in model_inputs:
+            default = defaults.get(model_inputs[node["id"]])
+            if default is None:
+                continue
+            parameters = {**parameters, "model_alias": default}
+        try:
+            resolve_model(node["runtime"].get("model_alias") or definition.execution.model_alias,
+                          node["type_key"], node["contract_version"], db=db, parameters=parameters)
+        except ValueError as exc:
+            raise WorkflowContractError(f"{node['id']} · {exc}") from exc
     for output in outputs:
         node = graph_nodes[str(output["node_id"])]
         definition = node_registry.get(node["type_key"], int(node["contract_version"]))
@@ -530,6 +555,8 @@ def _validate_workflow_input(db: Session, definition: dict[str, Any], value: Any
     options = definition.get("options") or validation.get("options")
     if options and value not in options:
         raise WorkflowContractError(f"Workflow input {definition['key']} must be one of {options}")
+    if input_type == "model_alias" and not execution_model(db, value):
+        raise WorkflowContractError(f"model alias is not registered: {value}")
     if isinstance(value, str):
         if "min_length" in validation and len(value) < int(validation["min_length"]):
             raise WorkflowContractError(f"Workflow input {definition['key']} is too short")
@@ -656,7 +683,7 @@ def resolve_workflow_execution(
             data["configText"] = character.id
             data["outputArtifactIds"] = [character.id]
         if node_definition.execution.kind not in {"source", "human_gate"} or type_key == "timeline.compose":
-            normalized_alias, exact_model_id = resolve_model(model_alias, type_key, contract_version)
+            normalized_alias, exact_model_id = resolve_model(model_alias, type_key, contract_version, db=db, parameters=config)
             model_snapshot[str(node["id"])] = {
                 "type_key": type_key,
                 "contract_version": contract_version,
@@ -665,6 +692,8 @@ def resolve_workflow_execution(
                 "exact_model_id": exact_model_id,
             }
             data["model"] = normalized_alias
+            if "model_alias" in config and node_definition.execution.model_families:
+                data["provider"] = normalized_alias.split(".", 1)[0]
         legacy_nodes.append({
             "id": str(node["id"]),
             "type": "studio",

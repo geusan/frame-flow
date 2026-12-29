@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowUpRight, Check, Copy, X } from "lucide-react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -17,8 +18,17 @@ import { LibraryGallery } from "./library-gallery";
 import { CharacterTraining } from "./character-training";
 import { CanvasPicker, CharacterUsage } from "./character-canvas";
 import { CharacterPrompts } from "./character-prompts";
-import { characterPrompts, type ProfileEdits, type PromptKind } from "./profile-prompts";
+import { characterPrompts, measurements, type ProfileEdits, type PromptKind } from "./profile-prompts";
 import type { CharacterAction } from "./canvas-draft";
+
+const MannequinEditor = dynamic(() => import("@/features/mannequin/mannequin-editor"), {
+  ssr: false,
+  loading: () => <p role="status" className="p-6">3D 마네킹을 준비하고 있습니다…</p>,
+});
+const PoseEditor = dynamic(() => import("@/features/mannequin/pose-editor"), {
+  ssr: false,
+  loading: () => <p role="status" className="p-6">포즈 편집기를 준비하고 있습니다…</p>,
+});
 
 type Props = {
   character: CharacterRecord;
@@ -31,7 +41,11 @@ type Props = {
 
 export function CharacterDetail({ character, characters, onOpen, onClose, onSave, onTraining }: Props) {
   const [action, setAction] = useState<CharacterAction>();
-  const [tab, setTab] = useState("Gallery");
+  const [poseLink] = useState(() => {
+    const id = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("pose");
+    return id && (id === "selfie" || /^art_[a-zA-Z0-9_-]{1,64}$/.test(id)) ? id : undefined;
+  });
+  const [tab, setTab] = useState(poseLink ? "포즈 · 이미지" : "Gallery");
   const [promptKind, setPromptKind] = useState<PromptKind>("generation");
   const [reviewImage, setReviewImage] = useState<View>();
   const [edits, setEdits] = useState<ProfileEdits>({});
@@ -72,14 +86,15 @@ export function CharacterDetail({ character, characters, onOpen, onClose, onSave
     <DialogContent className="character-dialog">
       <header className="character-header">
         <div><DialogTitle>{name}</DialogTitle><DialogDescription>{lookName(character)} · 사진 {character.image_count}장</DialogDescription></div>
-        <Button variant="lime" onClick={() => openCharacterCanvas("character")}>캔버스에서 사용 <ArrowUpRight size={16} /></Button>
+        <Button variant="lime" disabled={saving} onClick={() => openCharacterCanvas("character")}>캔버스에서 사용 <ArrowUpRight size={16} /></Button>
         <DialogClose asChild><Button variant="ghost" size="icon" aria-label="캐릭터 상세 닫기"><X size={18} /></Button></DialogClose>
       </header>
       {error && <div role="alert" className="character-error">{error}</div>}
-      <Tabs value={tab} onValueChange={setTab} className="character-tabs">
+      <Tabs value={tab} onValueChange={value => { if (!saving) setTab(value); }} className="character-tabs">
         <TabsList aria-label="캐릭터 상세">
-          {["Gallery", "Prompts", "Looks", "Training", "Usage", "Details"].map(key => <TabsTrigger key={key} value={key}>
-            {key === "Prompts" ? `특징 · 프롬프트${dirty ? " *" : ""}` : key}
+          {["Gallery", "Prompts", "Mannequin", "포즈 · 이미지", "Looks", "Training", "Usage", "Details"].map(key => <TabsTrigger key={key} value={key}>
+            {key === "Prompts" ? `특징 · 프롬프트${dirty ? " *" : ""}`
+              : key === "Mannequin" ? `3D 마네킹${measurements.some(([k]) => k in edits) ? " *" : ""}` : key}
           </TabsTrigger>)}
         </TabsList>
         <TabsContent value="Gallery"><LibraryGallery character={character} group={group} save={save} saving={saving}
@@ -88,6 +103,15 @@ export function CharacterDetail({ character, characters, onOpen, onClose, onSave
           <CharacterPrompts character={character} root={group[0]} shared={group.length > 1}
             kind={promptKind} onKind={setPromptKind} image={reviewImage} onImage={setReviewImage}
             edits={edits} onEdit={next => { setEdits(next); setError(""); }} save={save} saving={saving} onUse={setAction} />
+        </TabsContent>
+        <TabsContent value="Mannequin">
+          <MannequinEditor name={name} original={group[0].library?.profile ?? {}} edits={edits} saving={saving}
+            onEdit={next => { setEdits(next); setError(""); }}
+            onSave={profile => save(character.id, { profile })} onPose={() => setTab("포즈 · 이미지")} />
+        </TabsContent>
+        <TabsContent value="포즈 · 이미지">
+          <PoseEditor root={group[0]} character={character} edits={edits} onBusy={setSaving} poseLink={poseLink}
+            onMeasurements={() => setTab("Mannequin")} />
         </TabsContent>
         <TabsContent value="Looks"><Looks character={character} group={group} candidates={groups.filter(items => items !== group && items.length === 1).map(items => items[0])}
           onOpen={leave} save={save} saving={saving || dirty} /></TabsContent>
@@ -118,7 +142,7 @@ export function CharacterDetail({ character, characters, onOpen, onClose, onSave
             <AlertDialogDescription>이동하면 편집 중인 치수와 프롬프트 변경 사항이 사라집니다.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setTab("Prompts")}>계속 편집</AlertDialogCancel>
+            <AlertDialogCancel onClick={() => { if (tab !== "Mannequin" && tab !== "포즈 · 이미지") setTab("Prompts"); }}>계속 편집</AlertDialogCancel>
             <AlertDialogAction onClick={() => pendingExit?.nextId ? onOpen(pendingExit.nextId) : onClose()}>변경 버리기</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

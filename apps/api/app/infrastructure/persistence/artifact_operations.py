@@ -16,6 +16,9 @@ from ...character_lora import (
     start_character_lora_training as submit_character_lora_training,
 )
 from ...character_motion.validation import inspect_glb
+from ...character_motion.blender import get_blender_execution_provider
+from ...contexts.artifacts.character_poses import SavePoseCommand
+from .character_poses import list_poses, save_pose
 from ...contexts.artifacts.application import (
     CaptureFrameCommand,
     ImportArtifactUrlCommand,
@@ -262,6 +265,18 @@ class LegacySqlAlchemyArtifactOperations:
                     }
                 )
             return result
+
+    def list_character_poses(self, character_id: str) -> list[dict[str, Any]]:
+        return list_poses(self._session_factory, character_id)
+
+    def save_character_pose(self, command: SavePoseCommand) -> dict[str, Any]:
+        def build_blend(glb: bytes, width: int, height: int) -> bytes:
+            try:
+                return get_blender_execution_provider().save_pose(glb, width, height)
+            except (RuntimeError, OSError, ValueError) as exc:
+                raise ArtifactServiceUnavailableError("Blender 변환에 실패했습니다. 잠시 후 다시 시도하세요.") from exc
+
+        return save_pose(self._session_factory, command, build_blend)
 
     def edit_character_library(self, character_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         with self._session_factory() as db:

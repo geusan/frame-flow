@@ -12,7 +12,7 @@ import { HolisticMotionPreview } from "@/features/workflows/components/holistic-
 import { inputPortMatches, type CanvasOutput, type StudioFlowNode } from "@/lib/canvas-model";
 import { API_BASE, type ArtifactListItem, type ModelRecord, type NodeDefinitionRecord, type ProjectSkillRecord } from "@/lib/api";
 import { maximizePlaybackVolume } from "@/lib/media";
-import { modelOptionsForDefinition, providerForModelAlias, providerOptionsForDefinition } from "@/features/nodes/model-options";
+import { modelOptionsForDefinition, modelSelectionError, providerForModelAlias, providerOptionsForDefinition } from "@/features/nodes/model-options";
 import { FrameLayoutEditor, ImageMotionEditor, SubtitleRegionEditor } from "@/features/nodes/custom-editors/sro-video-editors";
 
 export interface NodeCustomEditorProps {
@@ -62,16 +62,17 @@ export function ConnectedPromptPreview({ node, definition, nodes, edges }: Pick<
 }
 
 export function ProviderModelFields({ node, definition, models, onChange }: Pick<NodeCustomEditorProps, "node" | "definition" | "models" | "onChange">) {
-  const compatibleModels = modelOptionsForDefinition(definition, models, node.data.model);
-  if (!compatibleModels.length) return null;
-  const providers = providerOptionsForDefinition(definition, models, node.data.model);
+  const compatibleModels = modelOptionsForDefinition(definition, models);
+  const error = modelSelectionError(node.data, models);
+  if (!compatibleModels.length && !error && !definition.execution.model_families.length) return null;
+  const providers = providerOptionsForDefinition(definition, models);
   const modelProvider = compatibleModels.find((option) => option.value === node.data.model)?.provider;
   const inferredProvider = modelProvider ?? node.data.provider ?? providerForModelAlias(node.data.model) ?? providers[0]?.value ?? definition.execution.provider;
   const provider = providers.some((option) => option.value === inferredProvider) ? inferredProvider : providers[0]?.value ?? inferredProvider;
   const providerModels = compatibleModels.filter((option) => option.provider === provider);
-  const model = providerModels.some((option) => option.value === node.data.model) ? node.data.model ?? "" : providerModels[0]?.value ?? "";
+  const model = providerModels.find((option) => option.value === node.data.model || option.value === `google.${node.data.model}`)?.value ?? "";
   const updateModel = (nextProvider: string, nextModel: string | undefined) => {
-    if (!nextModel) return;
+    if (!nextModel || !compatibleModels.some(option => option.value === nextModel && option.provider === nextProvider)) return;
     const configPatch = definition.config_schema.properties.model_alias
       ? { config: { ...(node.data.config ?? {}), model_alias: nextModel } }
       : {};
@@ -80,8 +81,13 @@ export function ProviderModelFields({ node, definition, models, onChange }: Pick
 
   return <div className="provider-model-selectors">
     {providers.length > 1 && <label><span>공급사</span><NativeSelect value={provider} onChange={(event) => { const nextProvider = event.target.value; updateModel(nextProvider, compatibleModels.find((option) => option.provider === nextProvider)?.value); }}>{providers.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</NativeSelect></label>}
-    <FieldShell name="model_alias" label="모델" field={definition.config_schema.properties.model_alias ?? { type: "string" }}>
-    <NativeSelect aria-label="모델" value={model} onChange={(event) => updateModel(provider, event.target.value)}>{providerModels.map((option) => <option value={option.value} key={option.value}>{option.label}{option.configurationKnown && !option.configured ? " · 연결 필요" : ""}</option>)}</NativeSelect></FieldShell>
+    <FieldShell name="model_alias" label="모델" error={error} field={definition.config_schema.properties.model_alias ?? { type: "string" }}>
+      <NativeSelect aria-label="모델" value={model} disabled={!providerModels.length} onChange={(event) => updateModel(provider, event.target.value)}>
+        {!model && <option value="" disabled>{providerModels.length ? "모델 선택…" : "사용 가능한 모델 없음"}</option>}
+        {providerModels.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
+      </NativeSelect>
+      {!model && !error && node.data.model && <small>저장된 모델 · {node.data.model}</small>}
+    </FieldShell>
   </div>;
 }
 

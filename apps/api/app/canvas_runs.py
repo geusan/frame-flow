@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session, object_session
 from .canvas_documents import legacy_canvas_graph
 from .database import ArtifactRecord, CanvasNodeRunRecord, CanvasRecord, CanvasRunRecord, SessionLocal
 from .domain import CanvasNodeRunResponse, CanvasRunRequest, CanvasRunResponse, ExperimentRunRequest, NodeStatus
-from .experiments import run_experiment
+from .experiments import resolve_model, run_experiment
+from .model_catalog import ModelUnavailableError
 from .billing import CostReadModel, legacy_summary, run_cost_owner
 from .nodes import node_registry
 from .nodes.human_gates import HumanGateMode, human_gate_mode
@@ -73,7 +74,7 @@ def canvas_single_attempt_node_ids(nodes: list[dict[str, Any]]) -> list[str]:
             str(data.get("key") or ""),
             int(data.get("contractVersion") or 1),
         )
-        if definition and definition.execution.provider == "tripo":
+        if definition and (definition.execution.single_attempt or definition.execution.provider == "tripo"):
             node_id = str(node.get("id") or "")
             if node_id:
                 result.append(node_id)
@@ -121,6 +122,13 @@ def create_canvas_run(db: Session, payload: CanvasRunRequest) -> CanvasRunRecord
         definition = node_registry.get(str(data.get("key") or ""), int(data.get("contractVersion") or 1))
         if definition:
             node_registry.assert_runnable(definition)
+            if (definition.execution.kind in {"provider", "composite"}
+                    and data.get("executable") is not False
+                    and (not payload.target_node_id or payload.target_node_id == str(raw_node.get("id")))):
+                resolve_model(
+                    data.get("model") or definition.execution.model_alias, definition.type_key,
+                    definition.contract_version, db=db, parameters=data.get("config") or data.get("parameters"),
+                )
     if graph_source == "stored_canvas":
         unknown = [
             str(node.get("data", {}).get("key") or "unknown")
@@ -205,12 +213,20 @@ def execute_canvas_node(run_id: str, canvas_node_id: str) -> dict[str, Any]:
             run.progress = _run_progress(run)
             db.commit()
 
-        with run_cost_owner(run.id, node.id):
-            experiment = (
-                run_experiment(db, experiment_payload, progress_callback=report_progress)
-                if "progress_callback" in inspect.signature(run_experiment).parameters
-                else run_experiment(db, experiment_payload)
-            )
+        try:
+            with run_cost_owner(run.id, node.id):
+                experiment = (
+                    run_experiment(db, experiment_payload, progress_callback=report_progress)
+                    if "progress_callback" in inspect.signature(run_experiment).parameters
+                    else run_experiment(db, experiment_payload)
+                )
+        except ModelUnavailableError as exc:
+            # The operator can disable a model while a run is queued.
+            node.status, node.progress, node.error = NodeStatus.FAILED, 0, str(exc)
+            node.logs = [*(node.logs or []), node.error][-200:]
+            run.status = NodeStatus.FAILED
+            db.commit()
+            raise NonRetryableNodeError(str(exc)) from exc
         db.refresh(run)
         db.refresh(node)
         if run.status == NodeStatus.CANCELED:

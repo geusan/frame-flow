@@ -17,6 +17,7 @@ function pageTitle(pathname: string): { eyebrow: string; title: string } {
   if (pathname.startsWith("/asset/images/") && pathname.endsWith("/edit")) return { eyebrow: "Image workspace", title: "Image Editor" };
   if (pathname.startsWith("/asset/images")) return { eyebrow: "Workspace assets", title: "Image Gallery" };
   if (pathname.startsWith("/asset/videos")) return { eyebrow: "Workspace assets", title: "Video Gallery" };
+  if (pathname === "/youtube") return { eyebrow: "YouTube", title: "내 채널 관리" };
   if (pathname.startsWith("/asset/audio")) return { eyebrow: "Workspace assets", title: "Audio Library" };
   if (pathname === "/references") return { eyebrow: "Reference collection", title: "References" };
   if (pathname.startsWith("/reference-results")) return { eyebrow: "Reference intelligence", title: "Reference Results" };

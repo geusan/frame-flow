@@ -1,0 +1,28 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "video.overlay_layers",
+  "contract_version": 1,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "템플릿 영역 합성",
+    "description": "세로 영상 위에 준비된 1080 × 1920 투명 PNG를 연결 순서대로 겹칩니다. 마지막 레이어가 맨 위에 놓입니다. 기존 음성은 유지합니다.",
+    "category": "Video", "icon": "render", "cost_label": "$0.00",
+    "keywords": ["템플릿", "후원계좌", "문구", "레이어", "PNG", "template", "overlay", "layers"]
+  },
+  "ports": {
+    "inputs": [
+      { "key": "background", "type": "media.video.v1", "label": "세로 바탕 영상", "required": true },
+      { "key": "layers", "type": "media.image.v1", "label": "영역 레이어 (아래부터)", "required": true, "multiple": true }
+    ],
+    "outputs": [{ "key": "video", "type": "media.video.v1", "label": "영역 합성 영상" }]
+  },
+  "config_schema": { "type": "object", "additionalProperties": false, "properties": {} },
+  "binding_policy": { "workflow_inputs": "none" },
+  "execution": { "kind": "local", "executor": "overlay-layers", "revision": "overlay-layers.v1", "provider": "local", "model_alias": "local.overlay-layers" },
+  "editor": { "kind": "generic" },
+  "artifact_contract": {
+    "primary_type": "Video", "schema_id": "video.overlay_layers.v1",
+    "input_roles": { "media.video.v1": "background", "media.image.v1": "layer" },
+    "output_role": "layered_video"
+  }
+}

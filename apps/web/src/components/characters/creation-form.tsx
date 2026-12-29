@@ -57,11 +57,10 @@ export function CreationForm({ seed, characters, onStart, busy, setBusy }: Props
   const service = providers.find(item => item.provider === model?.provider);
   const configured = model?.configured;
   useEffect(() => {
-    if (configured !== false) return;
     const refresh = () => setAttempt(n => n + 1);
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [configured]);
+  }, []);
   const count = avatar ? avatarAngles.length : scenes.length;
   const texts = avatar ? [prompt] : scenes;
   const limit = definition ? referenceImageLimit(definition) ?? 1 : 1;

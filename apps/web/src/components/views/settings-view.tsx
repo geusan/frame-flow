@@ -35,6 +35,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { frameflowApi, type ProviderAuthMethod, type ProviderSetting } from "@/lib/api";
+import { YouTubeAccountSettings } from "@/features/youtube/account-settings";
 
 interface ProviderDraft {
   enabled: boolean;
@@ -76,7 +77,7 @@ function authCommand(provider: ProviderSetting["provider"], method: ProviderAuth
   return null;
 }
 
-export function SettingsView() {
+export function SettingsView({ youtubeAuth, youtubeAsset }: { youtubeAuth?: string; youtubeAsset?: string }) {
   const [providers, setProviders] = useState<ProviderSetting[]>([]);
   const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>({});
   const [loading, setLoading] = useState(true);
@@ -179,6 +180,8 @@ export function SettingsView() {
         actions={<><Button variant="secondary" asChild><Link href="/settings/storage">File storage <Database size={13} /></Link></Button><Button variant="secondary" asChild><Link className="settings-model-link" href="/settings/models">Model registry <ExternalLink size={13} /></Link></Button><Button type="button" variant="secondary" onClick={() => void loadProviders()} disabled={loading}><RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh</Button></>}
       />
 
+      <YouTubeAccountSettings auth={youtubeAuth} asset={youtubeAsset} />
+
       <Card className="settings-callout">
         <span><Database size={18} /></span>
         <div><strong>Credentials stay on the server</strong><p>저장한 secret은 이 화면에서 다시 읽을 수 없습니다. `.env` 값은 프로바이더가 처음 생성될 때만 가져오며 이후에는 DB 설정이 우선합니다.</p></div>
@@ -204,7 +207,7 @@ export function SettingsView() {
                   className="provider-accordion-trigger"
                 >
                   <span className={`provider-logo ${provider.provider}`}>{providerIcon(provider.provider)}</span>
-                  <span className="provider-accordion-copy"><strong>{provider.label}</strong><small>{provider.description}</small></span>
+                  <span className="provider-accordion-copy"><strong>{provider.provider === "youtube" ? "YouTube · 참고 영상 가져오기" : provider.label}</strong><small>{provider.description}</small></span>
                   <span className={`provider-accordion-status ${ready ? "ready" : "incomplete"}`}>
                     {ready ? <Check size={12} /> : <CircleAlert size={12} />}
                     {ready ? "Ready" : "Setup required"}

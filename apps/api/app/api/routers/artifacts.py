@@ -16,6 +16,7 @@ from ...contexts.artifacts.application import (
     TrainCharacterLoraCommand,
     UploadArtifactCommand,
 )
+from ...contexts.artifacts.character_poses import MAX_POSE_BYTES, PoseSettings, SavePoseCommand
 from ...contexts.artifacts.domain import (
     CANVAS_ARTIFACT_MAX_BYTES,
     ArtifactConflictError,
@@ -144,6 +145,34 @@ def list_characters(
     application: ArtifactApplication = Depends(get_artifact_application),
 ) -> list[dict[str, Any]]:
     return application.list_characters()
+
+
+@router.get("/characters/{character_id}/poses")
+def list_character_poses(character_id: str, application: ArtifactApplication = Depends(get_artifact_application)):
+    try:
+        return application.list_character_poses(character_id)
+    except ARTIFACT_ERRORS as exc:
+        _raise_artifact_http_error(exc)
+
+
+@router.post("/characters/{character_id}/poses", status_code=201)
+def save_character_pose(
+    character_id: str,
+    settings: str = Form(..., max_length=12_000),
+    png: UploadFile = File(...),
+    glb: UploadFile = File(...),
+    application: ArtifactApplication = Depends(get_artifact_application),
+):
+    try:
+        document = PoseSettings.model_validate_json(settings)
+    except ValueError as exc:
+        raise HTTPException(422, "포즈 이름과 화면 구도를 확인하세요.") from exc
+    try:
+        return application.save_character_pose(SavePoseCommand(
+            character_id, document, png.file.read(MAX_POSE_BYTES + 1), glb.file.read(MAX_POSE_BYTES + 1),
+        ))
+    except ARTIFACT_ERRORS as exc:
+        _raise_artifact_http_error(exc)
 
 
 @router.patch("/characters/{character_id}/library")

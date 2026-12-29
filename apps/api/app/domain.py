@@ -375,6 +375,7 @@ class CharacterProfile(BaseModel):
     weight_kg: CharacterMeasurement | None = None
     shoulder_cm: CharacterMeasurement | None = None
     chest_cm: CharacterMeasurement | None = None
+    underbust_cm: CharacterMeasurement | None = None
     waist_cm: CharacterMeasurement | None = None
     hip_cm: CharacterMeasurement | None = None
     build: str = Field(default="", max_length=500)

@@ -9,6 +9,7 @@ from .contracts import NodeDefinition, NodeExecutionContext, NodeExecutionResult
 from .editor_refs import node_editor_ref_registry
 from .executors.portrait import PreparePortrait, SpeechMotion, RenderPortrait, OverlayPortrait
 from .executors.portrait.photo import OverlayPhotos
+from .executors.template_layers import OverlayLayersExecutor, PlaceRegionExecutor, TextRegionExecutor
 from .executors.narration import Narrate
 from .executors.character_turnaround import CharacterTurnaroundExecutor, TurnaroundTo3DExecutor
 from .executors.practice import StudyScreenExecutor, PracticeTrackExecutor, PracticeMotionExecutor, PracticeGuideExecutor
@@ -19,6 +20,7 @@ from .executors.frame_extract import FrameExtractExecutor
 from .executors.image_animation import ImageAnimationExecutor
 from .executors.omni_animation import OmniAnimationExecutor
 from .executors.image_description import ImageDescriptionExecutor
+from .executors.pose_review import PoseReviewExecutor
 from .executors.prompt_section import PromptSectionExecutor
 from .executors.prompt_combine import PromptCombineExecutor
 from .executors.reference_motion_prompt import ReferenceMotionPromptExecutor
@@ -223,6 +225,9 @@ node_registry = NodeRegistry(
         "avatar-render": RenderPortrait(),
         "video-avatar_overlay": OverlayPortrait(),
         "video-photo-overlay": OverlayPhotos(),
+        "text-region": TextRegionExecutor(),
+        "place-region": PlaceRegionExecutor(),
+        "overlay-layers": OverlayLayersExecutor(),
         "study-screen": StudyScreenExecutor(),
         "practice-track": PracticeTrackExecutor(),
         "practice-motion": PracticeMotionExecutor(),
@@ -236,6 +241,7 @@ node_registry = NodeRegistry(
         "image-animation": ImageAnimationExecutor(),
         "omni-image-animation": OmniAnimationExecutor(),
         "image-description": ImageDescriptionExecutor(),
+        "image-pose-review": PoseReviewExecutor(),
         "prompt-section": PromptSectionExecutor(),
         "prompt-combine": PromptCombineExecutor(),
         "reference-motion-prompt": ReferenceMotionPromptExecutor(),

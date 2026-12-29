@@ -273,8 +273,10 @@ export function ImageEditor({ artifactId }: { artifactId: string }) {
   const [savedAsset, setSavedAsset] = useState<ArtifactListItem | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
   const [interactionMode, setInteractionMode] = useState<"image" | "light">("image");
-  const [aiProvider, setAiProvider] = useState<AiProvider>("google");
-  const [aiModel, setAiModel] = useState("google.image.edit.fast");
+  const [preferredProvider, setAiProvider] = useState<AiProvider>("google");
+  const aiProvider = aiModels[preferredProvider].length ? preferredProvider : aiModels.google.length ? "google" : "openai";
+  const [preferredModel, setAiModel] = useState("google.image.edit.fast");
+  const aiModel = aiModels[aiProvider].find(model => model.value === preferredModel)?.value ?? aiModels[aiProvider][0]?.value ?? "";
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiRunning, setAiRunning] = useState(false);
   const [aiResult, setAiResult] = useState<ExperimentRun | null>(null);
@@ -585,8 +587,8 @@ export function ImageEditor({ artifactId }: { artifactId: string }) {
             <form className="image-editor-ai-form" onSubmit={(event) => { event.preventDefault(); void runAiEdit(); }}>
               <label><span>Edit instruction</span><Textarea value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder="예: 인물은 그대로 유지하고 배경만 따뜻한 저녁 카페로 바꿔줘" /></label>
               <div className="image-editor-ai-models">
-                <label><span>Provider</span><NativeSelect value={aiProvider} disabled={!models.length} onChange={(event) => { const provider = event.target.value as AiProvider; setAiProvider(provider); setAiModel(aiModels[provider][0]?.value ?? ""); }}><option value="google">Google</option><option value="openai">OpenAI</option></NativeSelect></label>
-                <label><span>Model</span><NativeSelect value={aiModel} disabled={!aiModels[aiProvider].length} onChange={(event) => setAiModel(event.target.value)}>{!aiModels[aiProvider].length && <option value={aiModel}>{modelsError ? "Models unavailable" : "Loading models…"}</option>}{aiModels[aiProvider].map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}</NativeSelect></label>
+                <label><span>Provider</span><NativeSelect value={aiProvider} disabled={!models.length} onChange={(event) => { const provider = event.target.value as AiProvider; setAiProvider(provider); setAiModel(aiModels[provider][0]?.value ?? ""); }}><option value="google" disabled={!aiModels.google.length}>Google</option><option value="openai" disabled={!aiModels.openai.length}>OpenAI</option></NativeSelect></label>
+                <label><span>Model</span><NativeSelect value={aiModel} disabled={!aiModels[aiProvider].length} onChange={(event) => setAiModel(event.target.value)}>{!aiModels[aiProvider].length && <option value={aiModel}>{modelsError || models.length ? "사용 가능한 모델 없음" : "Loading models…"}</option>}{aiModels[aiProvider].map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}</NativeSelect></label>
               </div>
               {currentAiModel && <div className="image-editor-ai-model-note"><Sparkles size={13} /><span><strong>{currentAiModel.label}</strong><small>Edit the image using your prompt and reference.</small></span></div>}
               <Button type="submit" size="lg" disabled={!aiPrompt.trim() || aiRunning || !currentAiModel}>{aiRunning ? <LoaderCircle className="spin" size={15} /> : <WandSparkles size={15} />} {aiRunning ? "Creating edit…" : "Generate AI edit"}</Button>

@@ -25,7 +25,12 @@ description: {description}
 def test_bundled_project_skill_is_seeded_as_an_immutable_database_version(client):
     listed = client.get("/skills")
     assert listed.status_code == 200
-    skill = next(item for item in listed.json() if item["id"] == "nottalggak-prompt-machine")
+    bundled = {item["id"]: item for item in listed.json()}
+    assert len(bundled) == len(listed.json())
+    assert bundled["youtube-publisher"]["display_name"] == "YouTube 게시 도우미"
+    assert bundled["youtube-publisher"]["source"] == "bundled"
+    assert bundled["youtube-publisher"]["enabled"] is True
+    skill = bundled["nottalggak-prompt-machine"]
     assert skill["display_name"] == "NOTTALGGAK Prompt Machine"
     assert len(skill["version"]) == 64
     assert skill["version_number"] == 1
@@ -33,11 +38,11 @@ def test_bundled_project_skill_is_seeded_as_an_immutable_database_version(client
     assert skill["enabled"] is True
 
     with SessionLocal() as db:
-        assert db.scalar(select(func.count()).select_from(SkillDefinitionRecord)) == 1
-        assert db.scalar(select(func.count()).select_from(SkillVersionRecord)) == 1
-        assert db.scalar(select(func.count()).select_from(SkillInstallationRecord)) == 1
+        assert db.scalar(select(func.count()).select_from(SkillDefinitionRecord)) == len(bundled)
+        assert db.scalar(select(func.count()).select_from(SkillVersionRecord)) == len(bundled)
+        assert db.scalar(select(func.count()).select_from(SkillInstallationRecord)) == len(bundled)
         ensure_bundled_skills(db)
-        assert db.scalar(select(func.count()).select_from(SkillVersionRecord)) == 1
+        assert db.scalar(select(func.count()).select_from(SkillVersionRecord)) == len(bundled)
         stored = get_project_skill(skill["id"], skill["version"], db)
         assert "### 1. English Master Prompt" in stored.system_prompt
         snapshot = snapshot_skill_parameters({"skill_id": stored.id}, db)

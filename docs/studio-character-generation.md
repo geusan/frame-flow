@@ -148,3 +148,68 @@ In an editable Draft, replace the old node with **Avatar reference set**, reconn
 Users select Google or OpenAI and then an image model. Both avatar and scene creation use the live model catalog and the chosen contract's model families. A saved alias stays pinned to its existing model. New choices group duplicate exact IDs within each provider, retain the existing configured default and exclude disabled entries. The dialog shows setup guidance if the chosen service has no active credentials. OpenAI image generation uses API key authentication. Switching the workspace to that method affects ChatGPT subscription routing.
 
 On 2026-12-17, the insert-only `google-nano-banana.v1` catalog seed added `google.image.nano-banana-3` and `google.image.nano-banana-2.1`. Both use the global Vertex endpoint with one candidate per request. These models reject explicit sampling seeds. Character generation makes one call per view and free scenes make one call per prompt. The cost ledger records the effective location and leaves unpriced usage unresolved. Other providers and model aliases retain their configured regions. See the Google model specifications for [Nano Banana 3](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3) and [Nano Banana 2.1](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-2-1).
+
+## 캐릭터 신체 기준과 3D 마네킹
+
+캐릭터 상세의 **3D 마네킹** 탭에서 선 자세의 전신을 확인한다. 치수 입력을 바꾸면 즉시 모델을 다시 만들며, 정면·사선·측면·후면 보기와 드래그 회전, 확대·축소, 치수선 표시를 지원한다. 입력 칸에 초점을 두면 해당 기준선이 강조된다. WebGL을 사용할 수 없는 환경에서도 치수 확인과 GLB 다운로드가 가능하다.
+
+- **치수 저장**은 기존 캐릭터 라이브러리의 공통 프로필을 갱신한다. 연결한 룩과 특징 프롬프트가 같은 값을 사용한다. 마네킹에서 저장하거나 변경을 취소해도 다른 설명과 프롬프트의 편집 초안은 남는다.
+- **GLB 다운로드**는 저장 전 변경을 포함한 화면의 입체 모델을 미터 단위로 내보낸다. 바닥 격자와 치수선은 제외한다. 모델의 extras에 `mannequin.v1`, 입력 및 적용 치수, 자동 계산 필드 목록과 측정 결과를 기록한다. 특정 시점의 형상을 보존하려면 이 파일을 사용한다.
+- 웹에서 프로필로부터 매번 같은 버전의 형상을 계산하는 작성 도구다. 별도 생성 서비스나 유료 호출을 사용하지 않는다. 캔버스의 기존 이미지 생성에는 프로필 텍스트가 반영된다. 3D 파일을 자동으로 전달하거나 과거 실행 결과를 변경하지 않는다.
+
+### 입력과 검증
+
+`PATCH /characters/{id}/library`의 `profile`에 선택 필드 `underbust_cm`을 추가했다. 다른 치수처럼 0보다 크고 9999 이하인 유한한 숫자를 허용하며 null로 삭제한다. 기존 `build` 전체가 ‘밑가슴둘레 72cm’ 같은 단일 치수이면 편집기에 숫자 필드로 표시한다. 해당 값이나 체형 설명을 저장할 때만 분리한다. 다른 설명이 섞인 문장은 자동으로 바꾸지 않는다.
+
+정수리와 바닥 사이의 높이, 어깨 기준점 간 거리, 몸통의 가슴·밑가슴·허리·엉덩이 단면 네 곳의 닫힌 다각형 길이를 모델의 꼭짓점에서 읽는다. 입력과 차이가 0.01cm 미만인 항목에 체크 표시를 한다. 이 오차는 모델의 기하학적 일치 여부를 나타낸다. 인물 사진의 실제 치수나 최종 생성 이미지의 체형을 보증하지 않는다. 체중은 팔다리 굵기에 제한적으로 반영하며 모델의 질량은 측정하지 않는다.
+
+비어 있는 필드는 기본 키 170cm와 비율을 이용해 마네킹에서만 보완하고 자동 값을 프로필에 저장하지 않는다. 지원 범위를 벗어나는 경우 해당 칸의 범위를 표시한다. 형상은 하나의 기본 체형에서 시작하며 손과 발, 얼굴은 단순화했다.
+
+검증은 `npm run test:character-library --workspace apps/web` 및 API의 `tests/test_character_library.py`에서 수행한다. 3D 테스트는 단면 길이, 모서리 연결과 방향, 기존 설명 호환성, 누락·잘못된 입력을 확인한다.
+
+### 자세와 구도를 정해 한 장 생성하기
+
+1. 캐릭터 상세에서 **포즈 · 이미지**를 연다. **3D 마네킹 → 포즈 만들기**로도 이동할 수 있다. 편집 중인 신체 치수와 특징이 이번 장면에 반영된다.
+2. 기본, 독서, 앉기, 걷기, 손 인사, 셀카 중 하나를 고른다. 머리, 팔꿈치, 손목, 무릎, 발목의 점을 드래그한다. 깊이 방향은 시점을 돌려 조정하고 손목이나 발목의 각도는 부위별 슬라이더로 맞춘다. 좌우는 인물 기준이다. 드래그 한 번을 한 단계로 실행 취소하거나 다시 실행할 수 있다.
+3. 화면 비율을 정하고 배경을 끌어 시점을 조정한다. 이동 모드, 확대·축소, 전신 맞춤으로 구도를 잡는다. **포즈 PNG**는 긴 변 1920픽셀로 현재 구도를 내보낸다. 관절 표시와 조작 요소는 제외한다.
+4. 외형 참조 사진을 확인하고 장면, 의상, 소품을 입력한다. **초안 저장**은 포즈를 보관함에 저장하거나 이미 저장한 이미지 자산을 재사용하고 새 캔버스에 두 참조와 프롬프트를 저장한다. **이 포즈로 이미지 생성**은 새 캔버스를 저장한 후 그 리비전으로 한 장을 요청하며 비용이 발생할 수 있다. 실행 응답이 끊기면 캔버스에서 기존 실행 여부를 먼저 확인한다.
+
+저장 전의 포즈와 카메라, 장면 입력은 캐릭터별로 현재 브라우저 탭에 임시 보관한다. 캔버스에는 완성된 포즈 PNG와 선택한 룩의 대표 사진이 이 순서로 저장된다. 두 이미지가 기존 `prompt.input@1`의 다중 이미지 포트를 통해 `image.generate@1`에 전달된다. 관절 편집 상태나 WebGL 객체는 실행 그래프에 포함하지 않는다. 이전 캔버스와 게시된 버전은 그대로 유지한다.
+
+생성 모델은 첫 이미지에서 자세와 구도를, 두 번째 이미지에서 얼굴과 외형을 참조한다. 포즈 PNG는 렌더링한 자세를 그대로 담지만 최종 이미지의 관절 각도, 손가락 및 물체 접촉, 정확한 치수는 보장되지 않는다. 같은 포즈를 다른 장면에 사용하려면 저장한 캔버스의 포즈 이미지를 재사용한다.
+
+### 포즈 보관함
+
+**포즈 · 이미지 → 포즈 저장**을 누르면 현재 캐릭터에 포즈가 저장된다. 이 작업에는 이미지 생성이나 AI 검수가 필요 없다. 다른 기기에서도 같은 서버의 캐릭터 상세에서 **저장한 포즈**를 선택하면 관절, 시점, 화면 비율과 장면 설명을 불러올 수 있다. **다시 불러오기**는 선택한 포즈의 원본 상태를 복원한다. 신체 치수가 변경된 경우에는 현재 캐릭터의 치수에 맞게 자세를 적용하고 안내를 표시한다. 기존 파일은 보존한다.
+
+- 저장한 포즈 아래에서 원본 PNG, GLB, Blender 파일을 받는다. 편집기 상단의 PNG와 GLB 버튼은 편집 중인 화면의 로컬 다운로드다.
+- **초안 저장**과 **이 포즈로 이미지 생성**도 저장한 포즈를 우선 사용한다. 관절·신체 치수·카메라·화면 비율이 같으면 기존 PNG를 재사용한다. 장면 설명만 바꿔도 이미지 생성에 새 설명이 적용된다. 새 장면 설명까지 보관하려면 **포즈 저장**을 누른다.
+- 저장 대상은 설정에서 선택한 저장소다. 캐릭터별 포즈 API는 `GET /characters/{id}/poses`와 `POST /characters/{id}/poses`를 제공한다. POST는 카메라 설정과 장면을 담은 `settings`, 포즈 PNG와 카메라를 포함한 자체 완결형 GLB를 받는다. Blender 작업자가 GLB를 변환한다. 새 포즈를 저장하려면 API와 Blender 작업자를 함께 배포한다.
+- `character.pose.v1` 문서에 세 파일의 자산 ID, 치수, 관절과 카메라를 보존한다. 주소의 `?pose=<문서 자산 ID>`로 이 포즈를 직접 열 수 있다. 같은 저장 요청을 재시도하면 동일한 문서를 반환한다. 이전 문서, 파일과 게시된 워크플로 버전은 그대로 유지된다.
+
+### 높은 시점의 셀카 포즈
+
+**포즈 · 이미지 → 셀카**를 선택하면 인물의 오른팔이 화면 왼쪽 아래로 이어지고, 얼굴 쪽으로 가까이 다가간 카메라가 위에서 아래를 내려다본다. 기본 화면 비율은 4:5이며 세로 화각 75도의 원근 카메라를 쓴다. 사진 한 장에서 보이지 않는 손과 다리는 추정한 자세이므로 필요하면 다른 시점에서 조정한다.
+
+- **사선**, **측면**, **전신 맞춤**으로 화면 밖에 있던 손목을 확인한다. 관절을 수정한 뒤 시점 목록의 카메라 버튼을 누르면 수정한 자세를 유지하면서 셀카 구도로 돌아온다. **셀카** 동작을 다시 누르면 관절도 초기화된다.
+- 캐릭터 주소 뒤에 `?pose=selfie`를 붙이면 셀카 편집 화면을 바로 연다. 이 링크로 연 작업은 기존 포즈 편집 세션과 분리되며 캐릭터의 생성 메모를 덮어쓰지 않는다. 링크를 여는 것만으로 생성이나 검수가 실행되지 않는다.
+- **PNG**는 현재 구도 그대로, **GLB**는 화면 밖을 포함한 전신과 현재 카메라를 내보낸다. GLB는 해당 자세로 고정한 3D 모델이다. 관절 편집은 앱에서 진행한다. 외부 도구에서는 포함된 카메라를 선택하고 화면 비율을 맞춘다.
+
+<a id="pose-review"></a>
+### 포즈 이미지 검수
+
+- 이미 생성한 한 장은 캐릭터 상세의 **포즈 · 이미지 → 기존 결과 검수**에서 고른다. 목록은 해당 캐릭터 사진과 포즈 프롬프트가 있는 캔버스별 마지막 실행을 보여 준다. 생성 당시의 실행 기록에서 결과와 두 참조 이미지, 캐릭터 설정, 장면을 불러온다. 세 이미지가 모두 같은 이전 검수 보고서가 있으면 먼저 보여 준다. **겹쳐 보기**에서 불투명도를 바꿔 자세와 여백을 비교한다.
+- **검수 프롬프트 및 기준**과 **중점 검수 사항**을 확인한다. **검수만 실행** 또는 **다시 검수**는 이미지 자산 세 개와 검수 단계로 구성된 새 캔버스를 만든다. 이 경로에는 이미지 생성 단계가 없다.
+- 새 장면에서 **생성 후 자동 검수**를 켜면 이미지가 완성된 뒤 검수도 실행한다. 기본값은 꺼짐이다. 검수는 결과, 마네킹, 외형 사진을 OpenAI에 전송하며 별도 비용이 발생할 수 있다. 보고서를 다시 열거나 이미지를 겹쳐 보는 작업은 검수 요청을 보내지 않는다. 검수 결과가 ‘수정 필요’여도 이미지가 자동으로 재생성되지는 않는다.
+
+검수 프롬프트는 보이는 자세와 외형을 구분하고, 각 판정의 시각적 근거를 요구한다. ‘판단 불가’인 항목에는 가려진 부위나 식별이 어려운 이유, 필요한 추가 자료를 적는다. 정확한 신체 치수는 사진 검수의 종합 판정에서 제외한다.
+
+키는 기본 자세의 머리부터 발바닥까지 잰다. 어깨너비는 몸통의 양쪽 어깨 기준점 사이 거리이며 팔의 바깥쪽 윤곽까지 포함하면 더 넓게 보일 수 있다. 가슴·밑가슴·허리·엉덩이 둘레는 자세를 바꾸기 전후에 같은 단면의 정점들을 따라 측정한다. 체중은 팔다리 두께를 조절하는 참고값으로 쓴다. 웹 테스트는 여섯 기본 자세와 비대칭 자세에서 치수를 검증한다.
+
+#### 실행 계약과 게시
+
+`image.pose_review@1`은 `result`, `pose`, `appearance` 포트에 서로 다른 `media.image.v1` 자산을 한 장씩 받는다. 연결을 만든 순서와 관계없이 생성 결과, 마네킹 포즈, 외형 사진 순으로 전달한다. `report` 출력은 `data.text.v1`이며 보고서의 자산 스키마는 `text.pose_review.v1`이다. 검수 단계는 한 번만 시도하며 응답이 끊겼을 때는 해당 캔버스의 실행 상태를 먼저 확인한다.
+
+기존 계약을 교체할 필요는 없다. 기존 Workflow에 검수를 추가하려면 새 Draft에서 검수 노드를 연결한다. 게시 시 보고서를 기본 또는 보조 출력으로 지정해야 검수 단계가 실행 그래프에 포함된다. 생성 이미지와 보고서를 모두 쓰려면 두 출력을 함께 선언한다. 기존 게시 버전과 과거 실행에는 영향을 주지 않는다.
+
+API 검증은 `tests/test_pose_review.py`, 웹 검증은 `npm run test:character-library --workspace apps/web`과 `npm run test:workflow-contract --workspace apps/web`에서 수행한다.

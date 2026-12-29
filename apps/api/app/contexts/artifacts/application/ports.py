@@ -4,6 +4,7 @@ from typing import Any, Literal, Protocol
 
 from ....domain import ArtifactResponse
 from ..domain import BinaryContent, StoredContent
+from ..character_poses import SavePoseCommand
 from ..library_models import CollectionCreate, LibraryBatch, LibraryQuery, StackCreate
 from .use_cases import (
     CaptureFrameCommand,
@@ -34,6 +35,10 @@ class ArtifactOperations(Protocol):
     ) -> list[dict[str, Any]]: ...
 
     def list_characters(self) -> list[dict[str, Any]]: ...
+
+    def list_character_poses(self, character_id: str) -> list[dict[str, Any]]: ...
+
+    def save_character_pose(self, command: SavePoseCommand) -> dict[str, Any]: ...
 
     def edit_character_library(self, character_id: str, changes: dict[str, Any]) -> dict[str, Any]: ...
 

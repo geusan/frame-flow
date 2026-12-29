@@ -54,14 +54,14 @@ def test_profile_is_editable_independently_of_look_and_generation_history(client
     def patch(key=base, **data):
         return client.patch(f"/characters/{key}/library", json=data)
 
-    profile = {"height_cm": 169.5, "weight_kg": 54, "face": " 둥근 턱 ", "features": "오른쪽 눈 아래 점",
+    profile = {"height_cm": 169.5, "weight_kg": 54, "underbust_cm": 72.5, "face": " 둥근 턱 ", "features": "오른쪽 눈 아래 점",
                "generation_notes": "전신", "review_notes": "좌우 위치 확인"}
     response = patch(profile=profile)
     assert response.status_code == 200
     profile["face"] = "둥근 턱"
     assert response.json()["profile"] == profile
     for invalid in ({"height_cm": 0}, {"hip_cm": -1}, {"chest_cm": True}, {"waist_cm": "unknown"},
-                    {"weight_kg": 10000}, {"build": "a" * 501}, {"unsupported": True}):
+                    {"weight_kg": 10000}, {"underbust_cm": 0}, {"underbust_cm": True}, {"build": "a" * 501}, {"unsupported": True}):
         assert patch(profile=invalid).status_code == 422
     assert patch(look_description="x" * 801).status_code == 422
     assert patch(look, parent_id=base, look_description="  노란 재킷 ").status_code == 200
@@ -78,6 +78,8 @@ def test_profile_is_editable_independently_of_look_and_generation_history(client
     assert items[look]["profile"] == profile
     assert items[look]["look_description"] == "노란 재킷"
     assert items[base]["look_description"] == ""
+    assert patch(look, profile_owner_id=base, profile={"underbust_cm": None}).status_code == 200
+    del profile["underbust_cm"]
     assert patch(look, parent_id=None).json()["profile"] == profile
     assert patch(look, profile_owner_id=base, profile={"face": "수정"}).status_code == 409
     assert patch(look, profile={"height_cm": 172}).status_code == 200

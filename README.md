@@ -100,6 +100,19 @@ Web은 3000번부터 사용 가능한 포트를 자동으로 선택합니다. �
 - API 문서: <http://localhost:8000/docs>
 - API 상태: <http://localhost:8000/health>
 
+### YouTube 계정 연결
+
+사이드바의 **YouTube → 내 채널**(`/youtube`)에서 본인 채널의 구독자와 조회수를 확인하고, 올린 영상을 검색해 제목·설명·공개 범위를 수정할 수 있습니다.
+**Settings → YouTube 계정**(`/settings#youtube-accounts`)에서 계정을 추가하거나 개별 연결을 해제합니다.
+**YouTube** 메뉴에서는 오른쪽 위 채널명을 눌러 관리할 채널을 전환합니다.
+영상 링크 보관, 새 영상 생성, 내 채널 업로드도 지원합니다.
+처음 사용할 때는 [Google Cloud에서 YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com)를 켜고
+[웹 애플리케이션용 OAuth 클라이언트](https://console.cloud.google.com/auth/clients)를 만드세요.
+API 기본 포트를 쓰면 승인된 리디렉션 URI는 `http://localhost:8000/youtube/callback`입니다.
+프로젝트 `.env`에 `YOUTUBE_CLIENT_ID`와 `YOUTUBE_CLIENT_SECRET`을 설정한 뒤
+`docker compose up -d --no-deps api`로 적용합니다.
+[세부 설정, 권한, 데이터 보관과 검증 절차](docs/youtube.md)를 참고하세요.
+
 ### Google Fonts 자막 폰트
 
 등록 폰트 목록은 `/fonts/page`에서 서버 검색·태그·언어 필터를 적용한 뒤 설정 화면 12개, 자막 선택창 36개씩 받습니다. 개수와 필터 선택지는 `/fonts/facets`로 별도 집계하므로 페이지에 없는 폰트도 검색됩니다. 검색 변경 시 이전 요청은 취소하며, 미리보기용 폰트는 페이지를 떠나면 해제합니다. 자막 편집기는 문서에서 참조하는 Font ID만 `/fonts/selected`로 불러오고, 과거 문서의 보관된 폰트도 그대로 조회합니다. Google/눈누 카탈로그에는 해당 페이지의 등록 여부만 반환합니다. 기존 `/fonts` 전체 조회는 관리 스크립트 호환용이며 웹 화면에서 호출하지 않습니다.

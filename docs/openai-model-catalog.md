@@ -33,6 +33,30 @@ model selections and provider dispatch. No historical records are rewritten.
 The API sync does not grant or infer ChatGPT subscription access; subscription
 model routes can be registered independently.
 
+### Model availability
+
+The database keeps the operator's enable switch. `GET /models` reports the
+effective `enabled` value after applying known provider restrictions. A model
+also needs a configured provider for its `status` to be `active` in the picker.
+The **Disabled** filter shows unavailable entries and their reasons.
+
+For Vertex AI, `app/model_catalog.py` checks the exact model ID against the
+[retirement schedule](https://docs.cloud.google.com/gemini/platform/models/model-versions)
+and the supported locations on the model cards. For example,
+[`gemini-3.1-flash-image`](https://docs.cloud.google.com/gemini/platform/models/gemini/3-1-flash-image)
+supports `global`, `us` and `eu`. A model-specific location takes precedence over
+the provider location. A restricted entry has an `unavailable_reason` and
+cannot be enabled while the restriction applies. Switching to a supported
+location preserves manual disables. An individual request failure never
+changes catalog settings. Use the manual switch for other unavailable aliases.
+
+New nodes prefer an available model from the same provider when their default
+is unavailable. Existing drafts keep their selection and require an explicit
+replacement before running. For a published workflow with a fixed unavailable
+model, edit the draft and publish a new version.
+
+### OpenAI models
+
 The server Model Registry now exposes these explicit aliases:
 
 | API alias | Exact model ID |

@@ -35,4 +35,25 @@ def test_alembic_upgrade_head_supports_the_default_sqlite_installation(tmp_path)
     assert "character_library" in tables
     assert {"asset_library", "asset_library_tags", "asset_library_stacks", "asset_library_collections", "asset_library_collection_members"} <= tables
     assert {"profile", "look_description"} <= character_columns
-    assert version == "0019"
+    assert "youtube_sessions" in tables
+    assert version == "0021"
+
+
+def test_youtube_account_migration_keeps_single_channel_sessions(tmp_path):
+    path = tmp_path / "old-youtube.db"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY);
+            INSERT INTO alembic_version VALUES ('0020');
+            CREATE TABLE youtube_sessions (id VARCHAR(64) PRIMARY KEY, created_at DATETIME NOT NULL,
+                                           encrypted_credentials TEXT NOT NULL);
+            INSERT INTO youtube_sessions VALUES ('original', '2026-01-01', 'sealed');
+        """)
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"], cwd=Path(__file__).parents[1],
+        env={**os.environ, "DATABASE_URL": f"sqlite:///{path}"}, check=True, timeout=30,
+    )
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT browser_id, selected_at, encrypted_credentials FROM youtube_sessions").fetchall() == [
+            ("original", "2026-01-01", "sealed")
+        ]

@@ -3,7 +3,8 @@ import { identityName, lookName, type View } from "./library-model";
 
 export const measurements = [
   ["height_cm", "키", "cm"], ["weight_kg", "체중", "kg"], ["shoulder_cm", "어깨너비", "cm"],
-  ["chest_cm", "가슴둘레", "cm"], ["waist_cm", "허리둘레", "cm"], ["hip_cm", "엉덩이둘레", "cm"],
+  ["chest_cm", "가슴둘레", "cm"], ["underbust_cm", "밑가슴둘레", "cm"],
+  ["waist_cm", "허리둘레", "cm"], ["hip_cm", "엉덩이둘레", "cm"],
 ] as const;
 
 export const traits = [
@@ -15,11 +16,18 @@ export const traits = [
 
 export type PromptKind = "generation" | "review";
 export type ProfileEdits = Partial<Record<keyof CharacterProfile | "look_description", string>>;
+// Recognize only a standalone measurement. Never strip a character's descriptive notes.
+export function editableProfile(profile: CharacterProfile): CharacterProfile {
+  const match = profile.build?.trim().match(/^밑가슴\s*둘레\s*[:：]?\s*(\d+(?:[.,]\d+)?)\s*cm$/i);
+  const cm = Number(match?.[1].replace(",", "."));
+  return profile.underbust_cm == null && cm > 0 && cm <= 9999
+    ? { ...profile, underbust_cm: cm, build: "" } : profile;
+}
 export type PromptAction =
   | { kind: "generation"; text: string; review?: string }
   | { kind: "review"; text: string; image: View };
 
-export function profileChanges(edits: ProfileEdits) {
+export function profileChanges(edits: ProfileEdits, original: CharacterProfile = {}) {
   const { look_description, ...fields } = edits;
   const profile: CharacterProfile = {};
   const invalid: string[] = [];
@@ -33,6 +41,11 @@ export function profileChanges(edits: ProfileEdits) {
   }
   for (const key of [...traits.map(([key]) => key), "generation_notes", "review_notes"] as const) {
     if (fields[key] !== undefined) profile[key] = fields[key].trim();
+  }
+  const initial = editableProfile(original);
+  if (initial !== original && (fields.underbust_cm !== undefined || fields.build !== undefined)) {
+    if (fields.underbust_cm === undefined) profile.underbust_cm = initial.underbust_cm;
+    if (fields.build === undefined) profile.build = "";
   }
   return { profile, look_description: look_description?.trim(), invalid };
 }

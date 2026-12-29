@@ -354,6 +354,13 @@ class CanvasNodeRunRecord(Timestamped, Base):
     run: Mapped[CanvasRunRecord] = relationship(back_populates="node_runs")
 
 
+class YouTubeSessionRecord(Timestamped, Base):
+    __tablename__ = "youtube_sessions"
+    browser_id: Mapped[str] = mapped_column(String(64), index=True)
+    selected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    encrypted_credentials: Mapped[str] = mapped_column(Text)
+
+
 class ProviderSettingRecord(Timestamped, Base):
     __tablename__ = "provider_settings"
     provider: Mapped[str] = mapped_column(String(32), unique=True, index=True)

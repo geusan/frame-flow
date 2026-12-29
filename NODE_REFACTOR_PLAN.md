@@ -6,6 +6,11 @@ Status: Core implementation complete; historical compatibility adapters retained
 
 ## 구현 상태
 
+2026-12-20 세로 영상의 제목, 후원계좌와 프로필을 따로 편집할 수 있도록
+`image.text_region@1`, `image.place_region@1`, `video.overlay_layers@1`을 등록했다.
+문구와 배율을 지정한 이미지마다 투명 PNG를 만들고, 연결 순서대로 합성한다. 음성 결합과 배속은 기존 계약을 유지한다.
+[초안 구성, 영역별 수정 명령과 실행 검증](docs/template-regions.md)을 기록했다.
+
 2026-12-17 정지 사진 배치에 `video.photo_overlay@1`을 추가했다. 배경 영상을 기준으로
 원형 사진과 해설 사진을 전환한다. 기존 `video.avatar_overlay@1`과 오디오 결합 계약을
 유지한다. [초안 연결과 시간 구간](docs/portrait-narration.md)을 기록했다.
@@ -819,3 +824,5 @@ Publish 후 Canvas는 잠그지 않는다. WorkflowVersion graph만 불변으로
 - 2026-12-14: Provider Model Registry is now DB-owned and initialized once from a versioned fixture. Model management and OpenAI discovery update selections and shared provider dispatch without a restart; Node manifests/digests and historical snapshots remain unchanged. OpenAI text/image prices are stored with the model catalog. See `docs/openai-model-catalog.md`.
 
 - 2026-12-17에 이미지 기반 아바타 세트를 Workflow 실행 계약 `character.generate@3`으로 추가했다. Registry의 공통 Character Executor와 Generic Inspector를 사용한다. 캐릭터 탭은 새 Draft를 작성하고 저장한 revision으로 실행한다. 자유 장면은 기존 `image.generate@1`을 사용한다. 이전 계약과의 차이 및 수동 Draft 교체 절차는 [아바타 생성 문서](docs/studio-character-generation.md#avatar-reference-set-v3)에 기록했다.
+
+- 2026-12-20에 생성 결과, 포즈, 외형을 비교하는 `image.pose_review@1`을 등록했다. 세 이미지 입력을 역할별로 검증하고 공통 Vision Executor와 Generic Inspector를 사용한다. 기존 `image.describe@1`과 `image.generate@1`의 계약 및 과거 실행은 유지한다. 새 Draft 구성과 검수 보고서의 출력 지정 방법은 [포즈 이미지 검수](docs/studio-character-generation.md#pose-review)에 기록했다.

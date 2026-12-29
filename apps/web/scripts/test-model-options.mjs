@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { registryModelOptions } from '../src/lib/model-options.ts';
-import { modelOptionsForDefinition } from '../src/features/nodes/model-options.ts';
+import { register } from 'node:module';
+import { registryModelOptions, workflowModelOptions } from '../src/lib/model-options.ts';
+
+register("data:text/javascript," + encodeURIComponent(`
+  export function resolve(specifier, context, next) {
+    if (specifier.startsWith("@/")) specifier = new URL(specifier.slice(2) + ".ts", "${new URL("../src/", import.meta.url)}").href;
+    return next(specifier, context);
+  }`));
+const { modelOptionsForDefinition, providerOptionsForDefinition, modelSelectionError, newNodeModel } = await import('../src/features/nodes/model-options.ts');
 
 const root = new URL('../../api/app/nodes/definitions/', import.meta.url);
 const definitions = readdirSync(root).filter(name => name.endsWith('.json')).flatMap(name => JSON.parse(readFileSync(new URL(name, root))));
@@ -20,6 +27,25 @@ assert.deepEqual(registryModelOptions([], 'openai', ['text']), []);
 const discovered = { logical_alias: 'openai.text.future-test', exact_model_id: 'gpt-future-test', modality: 'text', configured: true, enabled: true };
 assert.ok(registryModelOptions([...models, discovered], 'openai', ['text']).some(model => model.value === discovered.logical_alias));
 assert.ok(!registryModelOptions([{ ...discovered, enabled: false }], 'openai', ['text']).length);
+const image = definitions.find(item => item.type_key === 'image.generate');
+const retired = { logical_alias: image.execution.model_alias, modality: 'image', exact_model_id: 'unavailable', enabled: false, configured: true, unavailable_reason: 'us-central1 미지원' };
+const previous = { ...retired, logical_alias: 'google.image.previous', unavailable_reason: null };
+const disconnected = { ...previous, logical_alias: 'google.image.disconnected', enabled: true, configured: false, status: 'disabled' };
+const active = { ...discovered, logical_alias: 'openai.image.new', modality: 'image' };
+const catalog = [retired, previous, disconnected, active];
+const saved = Object.freeze({ model: previous.logical_alias });
+assert.deepEqual(modelOptionsForDefinition(image, catalog, saved.model).map(option => option.value), [active.logical_alias]);
+assert.deepEqual(providerOptionsForDefinition(image, catalog).map(option => option.value), ['openai']);
+assert.deepEqual(registryModelOptions(catalog, 'google', ['image']), []);
+assert.deepEqual(modelOptionsForDefinition(image, [retired], retired.logical_alias), []);
+assert.equal(newNodeModel(image, catalog).value, active.logical_alias);
+assert.equal(newNodeModel(image, [retired]), undefined);
+assert.match(modelSelectionError(saved, catalog), /비활성화/);
+assert.match(modelSelectionError({ model: 'image.fast' }, catalog), /us-central1/);
+assert.match(modelSelectionError({ model: active.logical_alias, config: { model_alias: previous.logical_alias } }, catalog), /비활성화/);
+assert.equal(modelSelectionError({ model: active.logical_alias }, catalog), undefined);
+assert.deepEqual(workflowModelOptions({ options: [previous.logical_alias, active.logical_alias] }, catalog), [active.logical_alias]);
+assert.deepEqual(workflowModelOptions({ validation: { options: [retired.logical_alias] } }, catalog), []);
 for (const [key, version, prefix, expected] of [
   ['llm.assistant', 1, 'openai.text.', textVersions],
   ['llm.assistant', 2, 'openai.text.', textVersions],

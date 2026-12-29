@@ -8,11 +8,23 @@ export function useModelRegistry() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    frameflowApi.listModels()
-      .then((result) => { if (active) setModels(result); })
-      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "Model loading failed"); });
-    return () => { active = false; };
+    let revision = 0;
+    const refresh = async () => {
+      const request = ++revision;
+      try {
+        const result = await frameflowApi.listModels();
+        if (revision !== request) return;
+        setModels(result);
+        setError(null);
+      } catch (cause) {
+        if (revision !== request) return;
+        setModels([]);
+        setError(cause instanceof Error ? cause.message : "Model loading failed");
+      }
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => { revision++; window.removeEventListener("focus", refresh); };
   }, []);
 
   return { models, error };

@@ -57,6 +57,16 @@ def encode(value: bytes) -> str:
     return base64.b64encode(value).decode("ascii")
 
 
+def save_pose(payload: dict[str, Any]) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="frameflow-blender-pose-") as temporary:
+        work = Path(temporary).resolve()
+        (work / "pose.glb").write_bytes(decode(payload.get("glb"), "glb"))
+        run_blender("save_pose.py", [
+            "--width", str(int(payload["width"])), "--height", str(int(payload["height"])),
+        ], work, 90)
+        return {"blend": encode((work / "pose.blend").read_bytes())}
+
+
 def retarget(payload: dict[str, Any]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="frameflow-blender-retarget-") as temporary:
         work = Path(temporary).resolve()
@@ -132,7 +142,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"status": "unavailable", "error": str(exc)})
 
     def do_POST(self) -> None:
-        if self.path not in {"/retarget", "/render"}:
+        handlers = {"/retarget": retarget, "/render": render, "/pose": save_pose}
+        if self.path not in handlers:
             self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
         try:
@@ -140,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > MAX_REQUEST_BYTES:
                 raise ValueError("Blender request is empty or exceeds the service limit")
             payload = json.loads(self.rfile.read(length))
-            result = retarget(payload) if self.path == "/retarget" else render(payload)
+            result = handlers[self.path](payload)
             self._json(HTTPStatus.OK, result)
         except (ValueError, RuntimeError, json.JSONDecodeError) as exc:
             self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})

@@ -512,3 +512,31 @@ def test_restore_version_creates_new_draft_and_preserves_previous_draft(client):
     republished = client.post(f"/workflows/{workflow['id']}/publish", json={"expected_canvas_revision": restored["revision"]})
     assert republished.status_code == 201, republished.text
     assert republished.json()["content_hash"] == version["content_hash"]
+
+
+def test_disabled_model_blocks_new_runs_without_rewriting_draft_or_version(client):
+    workflow, canvas = create_configured_workflow(client)
+    publish = f"/workflows/{workflow['id']}/publish"
+    body = {"expected_canvas_revision": canvas["revision"]}
+    alias = "/models/google.image.fast"
+    assert client.patch(alias, json={"enabled": False}).status_code == 200
+    rejected = client.post(publish, json=body)
+    assert rejected.status_code == 422 and "비활성화" in rejected.text
+    draft = client.post("/canvas-runs", json={
+        "canvas_id": canvas["id"], "name": "Draft", "target_node_id": "image",
+    })
+    assert draft.status_code == 422 and "비활성화" in draft.text
+    assert client.patch(alias, json={"enabled": True}).status_code == 200
+    assert client.patch("/models/google.text.quality", json={"enabled": False}).status_code == 200
+    version = client.post(publish, json=body)
+    assert version.status_code == 201, version.text
+    assert version.json()["warnings"] == ["Unused Canvas Node excluded: unused"]
+    assert client.patch(alias, json={"enabled": False}).status_code == 200
+    rejected = client.post(f"/workflows/{workflow['id']}/runs", json={"inputs": {"topic": "test"}})
+    assert rejected.status_code == 422 and "비활성화" in rejected.text
+    frozen = client.get(f"/workflows/{workflow['id']}/versions/1").json()
+    assert frozen["graph"] == version.json()["graph"]
+    assert frozen["content_hash"] == version.json()["content_hash"]
+    assert client.get(f"/canvases/{canvas['id']}").json()["document"] == canvas["document"]
+    for model in (alias, "/models/google.text.quality"):
+        assert client.patch(model, json={"enabled": True}).status_code == 200

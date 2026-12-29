@@ -8,7 +8,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
-from .api.routers import artifacts_router, canvases_router, fonts_router, formats_router, generation_router, references_router, runs_router, settings_router, skills_router, system_router, workflows_router
+from .api.routers import (
+    artifacts_router, canvases_router, fonts_router, formats_router, generation_router,
+    references_router, runs_router, settings_router, skills_router, system_router,
+    workflows_router, youtube_router,
+)
 from .database import (
     CanvasRunRecord,
     SessionLocal,
@@ -65,9 +69,13 @@ async def record_request_costs(request, call_next):
     with request_cost_scope():
         return await call_next(request)
 
+web_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+if youtube_origin := os.getenv("YOUTUBE_WEB_ORIGIN"):
+    web_origins.append(youtube_origin.rstrip("/"))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=web_origins,
     allow_origin_regex=r"http://(localhost|127\.0\.0\.1):3\d{3}",
     allow_credentials=True,
     allow_methods=["*"],
@@ -84,6 +92,7 @@ app.include_router(settings_router)
 app.include_router(skills_router)
 app.include_router(system_router)
 app.include_router(workflows_router)
+app.include_router(youtube_router)
 
 
 def uses_temporal() -> bool:

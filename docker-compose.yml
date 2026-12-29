@@ -86,6 +86,9 @@ services:
       DATABASE_URL: postgresql+psycopg://frameflow:frameflow@postgres:5432/frameflow
       TEMPORAL_ADDRESS: temporal:7233
       API_PUBLIC_BASE_URL: http://localhost:${API_PORT:-8000}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      YOUTUBE_WEB_ORIGIN: ${YOUTUBE_WEB_ORIGIN:-http://localhost:${WEB_PORT:-3001}}
       STORAGE_PROVIDER: minio
       STORAGE_ENDPOINT: http://minio:9000
       STORAGE_PUBLIC_ENDPOINT: http://localhost:${MINIO_PORT:-9000}

@@ -155,3 +155,102 @@ def test_google_image_catalog_upgrade_is_additive_and_reports_global_region(clie
     assert models[latest]["region"] == "global"
     assert models[latest]["modality"] == "image"
     assert models["google.image.fast"]["exact_model_id"] == "gemini-3.1-flash-image"
+
+
+def test_vertex_availability_follows_region_without_overwriting_catalog(client):
+    from app.database import ProviderSettingRecord
+    from app.experiments import resolve_model
+    from app.providers import ALL_MODEL_REGISTRY
+
+    def set_location(location):
+        with SessionLocal() as db:
+            google = db.get(ProviderSettingRecord, "provider_google")
+            google.enabled = True
+            google.configuration = {**google.configuration, "location": location}
+            db.commit()
+        return {row["logical_alias"]: row for row in client.get("/models").json()}
+
+    alias = "google.image.fast"
+    duplicate = "google.image.another"
+    set_location("us-central1")
+    registered = client.post("/models", json={
+        "logical_alias": duplicate, "provider_key": "google",
+        "modality": "image", "exact_model_id": "gemini-3.1-flash-image",
+    })
+    assert registered.status_code == 201 and not registered.json()["enabled"]
+    models = set_location("us-central1")
+    for blocked in (alias, duplicate, "google.image.quality", "google.image.edit.fast", "google.text.fast", "google.text.3.6-flash"):
+        assert models[blocked]["status"] == "disabled"
+        assert models[blocked]["enabled"] is False
+        assert "us-central1" in models[blocked]["unavailable_reason"]
+        assert model_id_for_alias(blocked) is None
+    assert alias not in ALL_MODEL_REGISTRY.snapshot()
+    assert client.patch(f"/models/{alias}", json={"enabled": True}).status_code == 422
+    for shorthand in (alias, "image.fast"):
+        with pytest.raises(ValueError, match="us-central1"):
+            resolve_model(shorthand, "image.generate")
+    assert models["google.image.nano-banana-3"]["enabled"]
+    assert models["google.image.nano-banana-3"]["region"] == "global"
+    assert model_id_for_alias("google.image.nano-banana-3") == "gemini-nano-banana-3"
+    assert models["google.video.fast"]["enabled"]
+    assert models["google.tts.fast"]["enabled"]
+    assert client.patch(f"/models/{duplicate}", json={"enabled": False}).status_code == 200
+    for location in ("us", "eu", "global"):
+        models = set_location(location)
+        assert models[alias]["enabled"] and not models[alias]["unavailable_reason"]
+        assert model_id_for_alias(alias) == "gemini-3.1-flash-image"
+        assert not models[duplicate]["enabled"] and model_id_for_alias(duplicate) is None
+        assert models["google.image.quality"]["enabled"] == (location == "global")
+        for retired in ("google.text.2.5-flash", "google.text.2.5-flash-lite"):
+            assert not models[retired]["enabled"]
+            assert "지원이 종료" in models[retired]["unavailable_reason"]
+            assert model_id_for_alias(retired) is None
+
+
+def test_disabled_models_rejected_before_dispatch_including_fixed_and_configured_aliases(client):
+    from app.experiments import resolve_model
+
+    for alias in ("google.image.fast", "elevenlabs.audio.narration", "tripo.3d.h3.1"):
+        assert client.patch(f"/models/{alias}", json={"enabled": False}).status_code == 200
+    with pytest.raises(ValueError, match="비활성화"):
+        resolve_model("elevenlabs.audio.narration", "audio.narrate")
+    with pytest.raises(ValueError, match="비활성화"):
+        resolve_model("tripo.3d.p1", "character.image_to_3d", 3, parameters={"model_alias": "tripo.3d.h3.1"})
+    result = client.post("/experiments", json={
+        "canvas_id": "disabled", "node_id": "image", "node_key": "image.generate", "prompt": "test",
+        "model_alias": "image.fast", "parameters": {}, "inputs": [],
+    })
+    assert result.status_code == 422 and "비활성화" in result.text
+    with SessionLocal() as db:
+        db.get(ModelCatalogRecord, "tripo.3d.h3.1").enabled = True
+        db.get(ModelCatalogRecord, "elevenlabs.audio.narration").enabled = True
+        db.get(ModelCatalogRecord, "google.image.fast").enabled = True
+        db.commit()
+
+
+def test_queued_step_rechecks_model_and_ignores_other_disabled_branches(client):
+    from app.canvas_runs import NonRetryableNodeError, create_canvas_run, execute_canvas_node
+    from app.database import CanvasRunRecord, ExperimentRunRecord
+    from app.domain import CanvasRunRequest, NodeStatus
+
+    def image_node(node_id, alias):
+        return {"id": node_id, "data": {"key": "image.generate", "model": alias, "configText": "Test scene"}}
+
+    request = CanvasRunRequest(
+        canvas_id="queued", target_node_id="target",
+        nodes=[image_node("target", "google.image.fast"), image_node("other", "openai.image.default")],
+    )
+    assert client.patch("/models/openai.image.default", json={"enabled": False}).status_code == 200
+    with SessionLocal() as db:
+        run_id = create_canvas_run(db, request).id
+    assert client.patch("/models/google.image.fast", json={"enabled": False}).status_code == 200
+    with pytest.raises(NonRetryableNodeError, match="비활성화"):
+        execute_canvas_node(run_id, "target")
+    with SessionLocal() as db:
+        run = db.get(CanvasRunRecord, run_id)
+        assert run.status == NodeStatus.FAILED
+        target = next(node for node in run.node_runs if node.canvas_node_id == "target")
+        assert target.status == NodeStatus.FAILED and target.attempt_count == 1
+        assert db.scalar(select(func.count()).select_from(ExperimentRunRecord)) == 0
+    for alias in ("google.image.fast", "openai.image.default"):
+        assert client.patch(f"/models/{alias}", json={"enabled": True}).status_code == 200

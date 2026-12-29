@@ -66,6 +66,7 @@
           "items": { "type": "string", "minLength": 1 },
           "default": []
         },
+        "single_attempt": { "type": "boolean" },
         "approval_schema": { "type": "object" }
       }
     },

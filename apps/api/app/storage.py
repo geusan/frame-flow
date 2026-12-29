@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import PurePath
-from typing import Any, Protocol
+from typing import Any, Iterator, Protocol
 from urllib.parse import quote, urlparse
 
 import boto3
@@ -140,12 +140,17 @@ class ObjectStorage(Protocol):
 
     def get_bytes(self, *, bucket: str, key: str) -> bytes: ...
 
+    def iter_bytes(self, *, bucket: str, key: str) -> Iterator[bytes]: ...
+
     def create_download_url(self, *, bucket: str, key: str, content_disposition: str | None = None) -> str: ...
 
     def create_upload_url(self, *, bucket: str, key: str, content_type: str) -> UploadTarget: ...
 
 
 class MemoryObjectStorage:
+    def iter_bytes(self, *, bucket: str, key: str) -> Iterator[bytes]:
+        yield self.get_bytes(bucket=bucket, key=key)
+
     def __init__(self, settings: StorageSettings) -> None:
         self.settings = settings
         self.objects: dict[tuple[str, str], tuple[bytes, str, dict[str, str]]] = {}
@@ -185,6 +190,16 @@ class MemoryObjectStorage:
 
 
 class S3CompatibleObjectStorage:
+    def iter_bytes(self, *, bucket: str, key: str) -> Iterator[bytes]:
+        try:
+            body = self.client.get_object(Bucket=bucket, Key=key)["Body"]
+            try:
+                yield from body.iter_chunks(chunk_size=1024 * 1024)
+            finally:
+                body.close()
+        except ClientError as exc:
+            raise StorageError("Could not stream stored video") from exc
+
     def __init__(self, settings: StorageSettings, *, client: Any | None = None, public_client: Any | None = None) -> None:
         self.settings = settings
         self.client = client or self._client(settings.endpoint_url)
@@ -333,6 +348,8 @@ def extension_for(content_type: str, filename: str | None = None) -> str:
         "audio/wav": ".wav",
         "audio/pcm": ".pcm",
         "application/json": ".json",
+        "application/x-blender": ".blend",
+        "model/gltf-binary": ".glb",
         "text/plain": ".txt",
     }
     normalized = content_type.split(";", 1)[0].lower()

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { frameflowApi, type CharacterRecord } from "@/lib/api";
 import { coverView, lookName, viewLabel, type SaveSettings, type View } from "./library-model";
-import { characterPrompts, measurements, profileChanges, traits, type ProfileEdits, type PromptAction, type PromptKind } from "./profile-prompts";
+import { characterPrompts, editableProfile, measurements, profileChanges, traits, type ProfileEdits, type PromptAction, type PromptKind } from "./profile-prompts";
 
 type Props = {
   root: CharacterRecord;
@@ -27,8 +27,8 @@ export function CharacterPrompts({ root, character, shared, edits, onEdit, kind,
   const [saved, setSaved] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
   const [includeReview, setIncludeReview] = useState(false);
-  const original = root.library?.profile ?? {};
-  const { profile, look_description, invalid } = profileChanges(edits);
+  const original = editableProfile(root.library?.profile ?? {});
+  const { profile, look_description, invalid } = profileChanges(edits, root.library?.profile);
   const previewLook = look_description === undefined ? character : {
     ...character, library: { parent_id: null, cover_id: null, pinned_ids: [], look_name: "", ...character.library, look_description },
   };

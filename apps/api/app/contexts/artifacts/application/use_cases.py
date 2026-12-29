@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ....domain import ArtifactResponse
 from ..domain import BinaryContent, StoredContent
+from ..character_poses import SavePoseCommand
 from ..library_models import CollectionCreate, LibraryBatch, LibraryQuery, StackCreate
 
 if TYPE_CHECKING:
@@ -86,6 +87,12 @@ class ArtifactApplication:
 
     def list_characters(self) -> list[dict[str, Any]]:
         return self._operations.list_characters()
+
+    def list_character_poses(self, character_id: str) -> list[dict[str, Any]]:
+        return self._operations.list_character_poses(character_id)
+
+    def save_character_pose(self, command: SavePoseCommand) -> dict[str, Any]:
+        return self._operations.save_character_pose(command)
 
     def edit_character_library(self, character_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         return self._operations.edit_character_library(character_id, changes)

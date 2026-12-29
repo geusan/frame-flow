@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "text.pose_review.v1",
+  "title": "Pose and appearance review",
+  "description": "UTF-8 review of a generated still against a pose reference and an appearance reference. The report is advisory. Completion means the comparison ran, regardless of its verdict.",
+  "type": "string",
+  "minLength": 1
+}

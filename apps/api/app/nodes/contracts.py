@@ -55,6 +55,7 @@ class NodeExecution(BaseModel):
     provider: str = Field(min_length=1)
     model_alias: str = Field(min_length=1)
     model_families: list[str] = Field(default_factory=list)
+    single_attempt: bool | None = None
     approval_schema: dict[str, Any] | None = None
 
 
@@ -150,6 +151,8 @@ class NodeDefinition(BaseModel):
             payload["editor"].pop("ref")
         if payload["execution"].get("approval_schema") is None:
             payload["execution"].pop("approval_schema", None)
+        if payload["execution"].get("single_attempt") is None:
+            payload["execution"].pop("single_attempt", None)
         return payload
 
 

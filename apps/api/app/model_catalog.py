@@ -10,7 +10,70 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from .database import ModelCatalogRecord, ModelCatalogSeedRecord, SessionLocal
+from .database import ModelCatalogRecord, ModelCatalogSeedRecord, ProviderSettingRecord, SessionLocal
+
+
+# Verified Vertex endpoints, 2026-12-20. Match the exact ID so aliases for
+# the same model share restrictions. Unknown models retain their catalog policy.
+# https://docs.cloud.google.com/gemini/platform/models/model-versions
+# https://docs.cloud.google.com/gemini/platform/models/gemini/3-1-flash-image
+_RETIRED_VERTEX_MODELS = {
+    "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro",
+    "gemini-3.1-flash-image-preview", "gemini-3-pro-image-preview",
+}
+_MULTI_REGION = ("global", "us", "eu")
+_VERTEX_LOCATIONS = {
+    "gemini-3.1-flash-image": _MULTI_REGION,
+    "gemini-3.1-flash-lite-image": ("global",),
+    "gemini-3-pro-image": ("global",),
+    "gemini-3.1-pro-preview": ("global",),
+    "gemini-3.1-flash-lite": _MULTI_REGION,
+    "gemini-3.6-flash": _MULTI_REGION,
+    "gemini-3.5-flash-lite": (*_MULTI_REGION, "asia-south1"),
+    "gemini-3.5-flash": (
+        *_MULTI_REGION, "northamerica-northeast1", "europe-west2", "europe-west3",
+        "asia-northeast1", "asia-south1", "asia-southeast1", "australia-southeast1",
+    ),
+}
+
+
+def vertex_unavailable_reason(model_id: str, location: str | None) -> str | None:
+    if model_id in _RETIRED_VERTEX_MODELS:
+        return "Vertex AI에서 지원이 종료된 모델입니다."
+    locations = _VERTEX_LOCATIONS.get(model_id)
+    if locations and location and location not in locations:
+        return f"Vertex AI의 {location} 리전에서 지원하지 않습니다. 지원 리전은 {', '.join(locations)}입니다."
+    return None
+
+
+def vertex_location(db) -> str | None:
+    # No Vertex route is active for an unconfigured provider (e.g. fixture runs).
+    config = db.scalar(select(ProviderSettingRecord.configuration).where(
+        ProviderSettingRecord.provider == "google", ProviderSettingRecord.enabled.is_(True),
+    ))
+    return str(config.get("location") or "us-central1") if config is not None else None
+
+
+def unavailable_reason(row: ModelCatalogRecord, location: str | None) -> str | None:
+    if row.provider_key == "google":
+        return vertex_unavailable_reason(row.exact_model_id, (row.properties or {}).get("vertex_location", location))
+    return None
+
+
+class ModelUnavailableError(ValueError):
+    pass
+
+
+def execution_model(db, alias: str, *, location: str | None = None) -> ModelCatalogRecord | None:
+    """Distinguish a disabled catalog entry from an unregistered local executor."""
+    row = db.get(ModelCatalogRecord, alias)
+    if row is not None:
+        if row.provider_key == "google" and location is None:
+            location = vertex_location(db)
+        reason = unavailable_reason(row, location)
+        if reason or not row.enabled:
+            raise ModelUnavailableError(f"{alias} · {reason or '비활성화된 모델입니다.'} 다른 모델을 선택하세요.")
+    return row
 
 
 def _insert(db, table):
@@ -55,14 +118,25 @@ class DatabaseModelRegistry(Mapping[str, str]):
 
     def snapshot(self) -> dict[str, str]:
         with SessionLocal() as db:
-            return {row.logical_alias: row.exact_model_id for row in catalog_rows(db, providers=self.providers, enabled_only=True)}
+            location = vertex_location(db)
+            return {
+                row.logical_alias: row.exact_model_id
+                for row in catalog_rows(db, providers=self.providers, enabled_only=True)
+                if not unavailable_reason(row, location)
+            }
+
+    def lookup(self, alias: str, *, location: str | None = None) -> ModelCatalogRecord:
+        with SessionLocal() as db:
+            row = execution_model(db, alias, location=location)
+            if row is None or (self.providers and row.provider_key not in self.providers):
+                raise KeyError(alias)
+            return row
 
     def __getitem__(self, alias: str) -> str:
-        with SessionLocal() as db:
-            row = db.get(ModelCatalogRecord, alias)
-            if row is None or not row.enabled or (self.providers and row.provider_key not in self.providers):
-                raise KeyError(alias)
-            return row.exact_model_id
+        try:
+            return self.lookup(alias).exact_model_id
+        except ModelUnavailableError as exc:
+            raise KeyError(alias) from exc
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.snapshot())

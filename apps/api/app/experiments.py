@@ -10,7 +10,7 @@ from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from .database import ArtifactRecord, ExperimentRunRecord
+from .database import ArtifactRecord, ExperimentRunRecord, SessionLocal
 from .domain import ExperimentRunRequest, ExperimentRunResponse, NodeStatus
 from .nodes import node_registry
 from .infrastructure.node_execution import (
@@ -22,7 +22,7 @@ from .infrastructure.node_execution import (
     SqlAlchemyNodeProviderTasks,
 )
 from .nodes.contracts import NodeExecutionContext
-from .providers import model_id_for_alias
+from .model_catalog import execution_model
 from .providers_fal import FAL_LIVE_REVISION
 from .providers_generation import LIVE_GENERATION_REVISION
 from .providers_openai import OPENAI_LIVE_REVISION
@@ -107,23 +107,29 @@ def generation_executor_revision(model_alias: str = "google.text.fast") -> str:
     raise ValueError("GENERATION_PROVIDER_MODE must be live or fixture")
 
 
-def resolve_model(model_alias: str, node_key: str, contract_version: int = 1) -> tuple[str, str]:
+def resolve_model(
+    model_alias: str, node_key: str, contract_version: int = 1, *,
+    db: Session | None = None, parameters: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    if db is None:
+        with SessionLocal() as session:
+            return resolve_model(model_alias, node_key, contract_version, db=session, parameters=parameters)
     definition = node_registry.get(node_key, contract_version)
     if definition is None:
         raise ValueError(f"Node Definition was not found: {node_key}@{contract_version}")
+    configured_alias = str((parameters or {}).get("model_alias") or "").strip()
+    if configured_alias and not node_registry.uses_legacy_runtime(definition):
+        model_alias = configured_alias
     if not definition.execution.model_families:
-        if node_registry.uses_legacy_runtime(definition):
-            resolved = definition.execution.model_alias
-            return resolved, model_id_for_alias(resolved) or definition.execution.revision
-        if model_alias not in {definition.execution.model_alias, "local"}:
-            raise ValueError(f"{node_key} requires model alias {definition.execution.model_alias}")
         resolved = definition.execution.model_alias
-        return resolved, model_id_for_alias(resolved) or definition.execution.revision
-    normalized = model_alias if model_id_for_alias(model_alias) else f"google.{model_alias}"
-    exact = model_id_for_alias(normalized)
-    if not exact:
+        if not node_registry.uses_legacy_runtime(definition) and model_alias not in {resolved, "local"}:
+            raise ValueError(f"{node_key} requires model alias {definition.execution.model_alias}")
+        row = execution_model(db, resolved)
+        return resolved, row.exact_model_id if row else definition.execution.revision
+    row = execution_model(db, model_alias) or execution_model(db, f"google.{model_alias}")
+    if not row:
         raise ValueError(f"model alias is not registered: {model_alias}")
-    return normalized, exact
+    return row.logical_alias, row.exact_model_id
 
 
 def validate_model_for_node(node_key: str, model_alias: str, contract_version: int = 1) -> None:
@@ -219,10 +225,9 @@ def run_experiment(
     payload = resolve_character_lora_parameters(db, payload, definition)
     if payload.node_key == "skill.execute":
         payload = payload.model_copy(update={"parameters": snapshot_skill_parameters(payload.parameters, db)})
-    configured_model_alias = str(payload.parameters.get("model_alias") or "").strip()
-    if definition and not node_registry.uses_legacy_runtime(definition) and configured_model_alias:
-        payload = payload.model_copy(update={"model_alias": configured_model_alias})
-    model_alias, exact_model_id = resolve_model(payload.model_alias, payload.node_key, payload.node_contract_version)
+    model_alias, exact_model_id = resolve_model(
+        payload.model_alias, payload.node_key, payload.node_contract_version, db=db, parameters=payload.parameters,
+    )
     if payload.model_alias != model_alias:
         payload = payload.model_copy(update={"model_alias": model_alias})
     requested_provider = str(payload.parameters.get("provider") or "").strip().lower()

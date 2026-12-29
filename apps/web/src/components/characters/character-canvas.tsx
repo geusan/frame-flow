@@ -35,11 +35,12 @@ export function CanvasPicker({ character, name, action, onClose }: {
     setBusy(true);
     setError("");
     try {
-      const [definitions, ports, canvas] = await Promise.all([
+      const [definitions, ports, canvas, models] = await Promise.all([
         frameflowApi.listNodeDefinitions(), frameflowApi.listNodePortTypes(),
         target ? frameflowApi.getCanvas(target) : undefined,
+        action.kind === "character" ? [] : frameflowApi.listModels(),
       ]);
-      const document = characterDraft(character, action, canvas, definitions, ports);
+      const document = characterDraft(character, action, canvas, definitions, ports, models);
       const saved = canvas ? await frameflowApi.saveCanvas(canvas.id, {
         name: canvas.name, document, expected_revision: canvas.revision, draft_contract: canvas.draft_contract, active_run_id: canvas.active_run_id,
       }) : await frameflowApi.createCanvas(caption.slice(0, 120), document);

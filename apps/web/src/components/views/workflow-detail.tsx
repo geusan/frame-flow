@@ -5,6 +5,8 @@ import Image from "next/image";
 import { Archive, ArrowLeft, ArrowRight, GitBranch, ImageIcon, ListVideo, LoaderCircle, LockKeyhole, Pencil, Play, RotateCcw, WandSparkles } from "lucide-react";
 import { workflowVersionDiff } from "@/features/workflows/version-diff";
 import { missingWorkflowInputs, rerunRequest, workflowPresentation } from "@/features/workflows/run-model";
+import { workflowModelOptions } from "@/lib/model-options";
+import { useModelRegistry } from "@/lib/use-model-registry";
 import { useWorkflowRuns } from "@/features/workflows/use-workflow-runs";
 import { WorkflowImageInput } from "@/features/workflows/components/workflow-image-input";
 import { WorkflowRunQueue } from "@/features/workflows/components/workflow-run-queue";
@@ -39,7 +41,15 @@ function StandardInput({ definition, value, onChange, assets, characters, disabl
   }
   if (definition.type === "character") return <NativeSelect {...common} value={String(value ?? "")} onChange={(event) => onChange(event.target.value)}><option value="">캐릭터 선택…</option>{characters.map((character) => <option value={character.id} key={character.id}>{character.name}</option>)}</NativeSelect>;
   if (definition.type === "boolean") return <NativeSelect {...common} value={value === undefined ? "" : String(value)} onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value === "true")}><option value="">선택…</option><option value="true">켜기</option><option value="false">끄기</option></NativeSelect>;
-  if (definition.type === "enum" || definition.type === "model_alias") return <NativeSelect {...common} value={String(value ?? "")} onChange={(event) => onChange(event.target.value)}><option value="">선택…</option>{options?.map((option) => <option value={String(option)} key={String(option)}>{String(option)}</option>)}</NativeSelect>;
+  if (definition.type === "model_alias") {
+    const alias = String(value ?? "");
+    const unavailable = alias && !options?.includes(alias);
+    return <NativeSelect {...common} disabled={disabled || !options?.length} value={unavailable ? "" : alias} onChange={event => onChange(event.target.value)}>
+      <option value="" disabled>{unavailable ? `${alias} · 사용 불가` : options?.length ? "모델 선택…" : "사용 가능한 모델 없음"}</option>
+      {options?.map(option => <option key={option} value={option}>{option}</option>)}
+    </NativeSelect>;
+  }
+  if (definition.type === "enum") return <NativeSelect {...common} value={String(value ?? "")} onChange={(event) => onChange(event.target.value)}><option value="">선택…</option>{options?.map((option) => <option value={String(option)} key={String(option)}>{String(option)}</option>)}</NativeSelect>;
   if (definition.type === "prompt") return <Textarea {...common} value={String(value ?? "")} onChange={(event) => onChange(event.target.value)} />;
   return <Input {...common} type={definition.type === "integer" || definition.type === "number" ? "number" : "text"} value={String(value ?? "")} onChange={(event) => onChange(definition.type === "integer" || definition.type === "number" ? event.target.value === "" ? undefined : Number(event.target.value) : event.target.value)} />;
 }
@@ -81,7 +91,15 @@ function WorkflowDetailContent({ workflowId, onBack, onEditDraft, onOpenVersion,
   const version = versions.find((item) => item.version_number === selectedVersion);
   const runVersion = versions.find((item) => item.id === queue.selectedRun?.workflow_version_id);
   const presentation = useMemo(() => version ? workflowPresentation(version, definitions, assets, characters) : { functions: [], references: [] }, [version, definitions, assets, characters]);
-  const missing = missingWorkflowInputs(version?.input_schema.inputs ?? [], inputs);
+  const { models } = useModelRegistry();
+  const inputFields = (version?.input_schema.inputs ?? []).map(item => item.type === "model_alias"
+    ? { ...item, options: workflowModelOptions(item, models) } : item);
+  const missing = missingWorkflowInputs(inputFields, inputs);
+  for (const field of inputFields) {
+    if (field.type === "model_alias" && inputs[field.key] && !field.options?.includes(String(inputs[field.key]))) {
+      missing.push(`${field.label} (사용 불가)`);
+    }
+  }
   const busy = submitting || uploadingInput !== null;
   const archived = workflow?.status !== "ACTIVE";
   const selectedCharacterNames = [...new Set(presentation.references.flatMap((item) => item.characterName ? [item.characterName] : []))];
@@ -117,7 +135,7 @@ function WorkflowDetailContent({ workflowId, onBack, onEditDraft, onOpenVersion,
       <div className="workflow-runner-toolbar"><label>실행 버전 <NativeSelect aria-label="실행 버전" disabled={busy} value={String(version.version_number)} onChange={(event) => { const number = Number(event.target.value); setSelectedVersion(number); setInputs(defaultInputs(versions.find((item) => item.version_number === number))); setError(null); }}>{versions.map((item) => <option value={item.version_number} key={item.id}>v{item.version_number}{workflow.current_version_number === item.version_number ? " · 현재" : ""}</option>)}</NativeSelect></label><span><LockKeyhole size={13} />캐릭터와 처리 설정은 이 버전으로 고정됩니다.</span></div>
       <div className="workflow-execution-flow">
         <section className="workflow-flow-panel workflow-input-panel" aria-label="입력"><header><h3>Input <small>입력</small></h3></header>
-          {version.input_schema.inputs.map((definition) => {
+          {inputFields.map((definition) => {
             const allowed = definition.validation?.artifact_types as string[] | undefined;
             const imageInput = definition.type === "artifact" && allowed?.length === 1 && allowed[0] === "Image";
             return <div className="workflow-input-field" key={`${version.id}:${definition.key}`}><label htmlFor={`workflow-input-${definition.key}`}>{definition.label}{definition.required && <span>필수</span>}</label>

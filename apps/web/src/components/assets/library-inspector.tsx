@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Archive, ArchiveRestore, ExternalLink, GitBranch, Star, X } from "lucide-react";
+import { Archive, ArchiveRestore, ExternalLink, GitBranch, SquarePlay, Star, X } from "lucide-react";
 import { frameflowApi, type AssetCollection, type AssetLibraryChanges, type AssetLibraryDetail, type AssetLibraryExtent, type AssetLibraryItem, type AssetLibraryRole } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,6 +76,8 @@ function AssetEditor({ detail, collections, onChange, onRelated, onStack, onInsp
       <Button variant={asset.preferred ? "default" : "secondary"} disabled={busy} onClick={() => void save({ preferred: !asset.preferred })}><Star size={14} fill={asset.preferred ? "currentColor" : "none"} /> {asset.preferred ? "대표 선택 해제" : "대표로 선택"}</Button>
       <Button variant="secondary" disabled={busy} onClick={() => void save({ archived: !asset.archived })}>{asset.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}{asset.archived ? "보관 해제" : "보관"}</Button>
       <Button variant="ghost" asChild><Link href={assetLibraryHref(asset)} onClick={onClose}><ExternalLink size={14} /> 상세 열기</Link></Button>
+      {["Video", "FinalVideo"].includes(asset.type) && asset.source !== "canvas_url_import" &&
+        <Button variant="secondary" asChild><Link href={`/youtube?asset=${encodeURIComponent(asset.id)}`}><SquarePlay size={14} /> YouTube 업로드</Link></Button>}
     </div>
     {error && <p className={styles.error} role="alert">{error}</p>}
     <form className={styles.editor} onSubmit={(event) => { event.preventDefault(); void save({ title: title || null, role: role as AssetLibraryRole || null, extent: extent as AssetLibraryExtent || null, tags: parseAssetTags(tags), reviewed: true }); }}>

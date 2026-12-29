@@ -1,0 +1,33 @@
+{
+  "schema_version": "node.definition.v1",
+  "type_key": "image.place_region",
+  "contract_version": 1,
+  "lifecycle": "ACTIVE",
+  "display": {
+    "label": "템플릿 이미지 배치",
+    "description": "사진이나 로고의 원래 비율과 투명도를 유지하고, 지정한 위치와 배율로 세로 영상용 투명 PNG를 만듭니다.",
+    "category": "Image", "icon": "render", "cost_label": "$0.00",
+    "keywords": ["아바타", "프로필", "사진", "로고", "크기", "배율", "템플릿", "image", "layer", "scale"]
+  },
+  "ports": {
+    "inputs": [{ "key": "graphic", "type": "media.image.v1", "label": "원본 이미지", "required": true }],
+    "outputs": [{ "key": "layer", "type": "media.image.v1", "label": "투명 이미지 레이어" }]
+  },
+  "config_schema": {
+    "type": "object", "additionalProperties": false,
+    "required": ["visible", "scale_percent", "center_x", "center_y"],
+    "properties": {
+      "visible": { "type": "boolean", "title": "화면에 표시", "description": "끄면 이미지와 위치를 유지한 채 빈 투명 레이어를 만듭니다.", "default": true, "x-workflow-input": { "enabled": true, "type": "boolean" } },
+      "scale_percent": { "type": "integer", "title": "원본 대비 크기 (%)", "description": "원본의 가로와 세로에 같은 배율을 적용합니다. 60을 입력하면 가로와 세로가 각각 원본의 60%가 됩니다.", "minimum": 1, "maximum": 400, "default": 100, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "center_x": { "type": "integer", "title": "가로 중심 (px)", "minimum": 0, "maximum": 1080, "default": 540, "x-workflow-input": { "enabled": true, "type": "integer" } },
+      "center_y": { "type": "integer", "title": "세로 중심 (px)", "minimum": 0, "maximum": 1920, "default": 960, "x-workflow-input": { "enabled": true, "type": "integer" } }
+    }
+  },
+  "binding_policy": { "workflow_inputs": "schema" },
+  "execution": { "kind": "local", "executor": "place-region", "revision": "place-region.v1", "provider": "local", "model_alias": "local.place-region" },
+  "editor": { "kind": "generic" },
+  "artifact_contract": {
+    "primary_type": "Image", "schema_id": "image.place_region.v1",
+    "input_roles": { "media.image.v1": "graphic" }, "output_role": "image_layer"
+  }
+}

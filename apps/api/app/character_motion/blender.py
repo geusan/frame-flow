@@ -69,6 +69,8 @@ class BlenderRenderResult:
 class BlenderExecutionProvider(Protocol):
     revision: str
 
+    def save_pose(self, glb: bytes, width: int, height: int) -> bytes: ...
+
     def retarget(
         self,
         character_glb: bytes,
@@ -198,6 +200,14 @@ class LocalBlenderExecutionProvider:
         if size <= 0 or size > maximum:
             raise RuntimeError(f"Blender worker created an invalid {label} size: {size} bytes")
         return path.read_bytes()
+
+    def save_pose(self, glb: bytes, width: int, height: int) -> bytes:
+        with tempfile.TemporaryDirectory(prefix="frameflow-blender-pose-") as temp:
+            work = Path(temp).resolve()
+            (work / "pose.glb").write_bytes(glb)
+            command = self._command("save_pose.py", ["--width", str(width), "--height", str(height)])
+            self._run(command, cwd=work, timeout_seconds=90)
+            return self._read_output(work / "pose.blend", maximum=MAX_BLEND_BYTES, label="pose.blend")
 
     def retarget(
         self,
@@ -364,6 +374,12 @@ class HttpBlenderExecutionProvider:
             return base64.b64decode(value, validate=True)
         except ValueError as exc:
             raise RuntimeError(f"Blender worker returned invalid {key} bytes") from exc
+
+    def save_pose(self, glb: bytes, width: int, height: int) -> bytes:
+        response = self._post("/pose", {
+            "glb": base64.b64encode(glb).decode("ascii"), "width": width, "height": height,
+        }, 90)
+        return self._decode(response, "blend")
 
     def retarget(
         self,

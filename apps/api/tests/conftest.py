@@ -5,6 +5,9 @@ from pathlib import Path
 # Tests must not inherit a developer's live provider or object-storage setup.
 # Individual tests opt into the settings they exercise with monkeypatch.
 ISOLATED_ENV_KEYS = (
+    "YOUTUBE_CLIENT_ID",
+    "YOUTUBE_CLIENT_SECRET",
+    "YOUTUBE_WEB_ORIGIN",
     "STORAGE_PROVIDER",
     "STORAGE_ENDPOINT",
     "STORAGE_PUBLIC_ENDPOINT",

@@ -93,19 +93,19 @@ assert.equal(motionBrief.data.inputPorts[0].type, 'data.reference_analysis.v1');
 assert.equal(motionBrief.data.outputPorts[0].type, 'prompt.text.v1');
 assert.ok(workflowTargets([{id:'brief', data:motionBrief.data}], definitions).some(t => t.path === '/config/start_seconds'));
 
-const avatarTemplates = latestNodeTemplates(definitions, ports);
-function avatarContract(key) {
-  const template = avatarTemplates.find(t => t.data.key === key);
+const registeredTemplates = latestNodeTemplates(definitions, ports);
+function genericContract(key) {
+  const template = registeredTemplates.find(t => t.data.key === key);
   assert.ok(template?.data.executable);
   const definition = definitions.find(d => d.type_key === key && d.contract_version === 1);
   assert.equal(definition.editor.kind, 'generic');
   return template.data;
 }
-const narration = avatarContract('audio.narrate');
-const rig = avatarContract('avatar.prepare');
-const performance = avatarContract('avatar.motion');
-const renderer = avatarContract('avatar.render');
-const overlay = avatarContract('video.avatar_overlay');
+const narration = genericContract('audio.narrate');
+const rig = genericContract('avatar.prepare');
+const performance = genericContract('avatar.motion');
+const renderer = genericContract('avatar.render');
+const overlay = genericContract('video.avatar_overlay');
 assert.equal(narration.inputPorts[0].type, 'prompt.text.v1');
 assert.equal(narration.outputPorts[0].type, performance.inputPorts[0].type);
 assert.equal(narration.config.voice_id, '5n5gqmaQi9Ewevrz7bOS');
@@ -114,7 +114,7 @@ assert.deepEqual(renderer.inputPorts.map(p => p.type),[rig.outputPorts[0].type,p
 assert.equal(overlay.inputPorts[1].type, renderer.outputPorts[0].type);
 assert.deepEqual(overlay.inputPorts.map(p => p.key), ['background', 'avatar']);
 assert.equal(overlay.outputPorts[0].type, 'media.video.v1');
-const photos = avatarContract('video.photo_overlay');
+const photos = genericContract('video.photo_overlay');
 assert.deepEqual(photos.inputPorts.map(p => [p.key, p.type]), [
   ['background', 'media.video.v1'], ['badge', 'media.image.v1'], ['detail', 'media.image.v1'],
 ]);
@@ -122,3 +122,53 @@ assert.equal(photos.outputPorts[0].type, overlay.outputPorts[0].type);
 assert.equal(photos.config.upper_segments, '');
 assert.ok(workflowTargets([{id:'photos', data:photos}], definitions).some(t => t.path === '/config/upper_segments'));
 console.log('Avatar and narration contracts passed.');
+
+const textRegion = genericContract('image.text_region');
+const placedImage = genericContract('image.place_region');
+const layers = genericContract('video.overlay_layers');
+assert.equal(textRegion.config.visible, true);
+assert.equal(textRegion.config.content, '');
+assert.equal(textRegion.config.center_y, 1353);
+assert.equal(layers.inputPorts[1].multiple, true);
+assert.deepEqual(layers.inputPorts.map(p => [p.key, p.type]), [
+  ['background', 'media.video.v1'], ['layers', textRegion.outputPorts[0].type],
+]);
+assert.equal(layers.outputPorts[0].type, 'media.video.v1');
+assert.equal(placedImage.inputPorts[0].key, 'graphic');
+assert.equal(placedImage.inputPorts[0].type, 'media.image.v1');
+assert.equal(placedImage.outputPorts[0].type, layers.inputPorts[1].type);
+assert.equal(placedImage.config.scale_percent, 100);
+const regions = ['headline', 'support'].map((id, i) => ({
+  id, position: {x: 0, y: i * 400},
+  data: {...textRegion, config: {...textRegion.config, content: i ? '001-002' : 'Title', visible: !i}},
+}));
+const fields = workflowTargets(regions, definitions);
+for (const key of ['prefix','heading','content','color','font_size','center_y','visible']) {
+  assert.equal(fields.filter(t => t.path === '/config/'+key).length, 2);
+}
+assert.ok(!fields.some(t => t.path === '/config/font_artifact_id'));
+const avatar = {
+  id: 'avatar', position: {x: 400, y: 800},
+  data: {...placedImage, config: {...placedImage.config, center_x: 144, center_y: 1750, scale_percent: 60}},
+};
+assert.deepEqual(workflowTargets([avatar], definitions).map(t => t.path).sort(), [
+  '/config/center_x', '/config/center_y', '/config/scale_percent', '/config/visible',
+]);
+regions.push(avatar);
+const restored = migrateStoredGraph({nodes:regions, edges:[]}, templates);
+assert.equal(restored.nodes[1].data.config.content, '001-002');
+assert.equal(restored.nodes[1].data.config.visible, false);
+assert.equal(restored.nodes[0].data.config.content, 'Title');
+assert.deepEqual(restored.nodes[2].data.config, avatar.data.config);
+console.log('Template regions: typed layer stack, independent fields and draft round-trip passed.');
+
+const poseReview = definitions.find(d => d.type_key === "image.pose_review" && d.contract_version === 1);
+const reviewTemplate = nodeTemplateFromDefinition(poseReview,ports);
+assert.equal(poseReview.editor.kind,"generic");
+assert.ok(templates.some(template => template.id === reviewTemplate.id));
+assert.deepEqual(reviewTemplate.data.inputPorts.map(p=>p.key), ["result","pose","appearance"]);
+assert.ok(reviewTemplate.data.inputPorts.every(p=>p.type==="media.image.v1" && p.required && !p.multiple));
+assert.equal(reviewTemplate.data.outputPorts[0].type, "data.text.v1");
+assert.equal(reviewTemplate.data.config.image_detail, "high");
+assert.ok(workflowTargets([{id:"review",data:reviewTemplate.data}],definitions).some(t=>t.path==="/config/instructions"));
+console.log("Registry pose review library, typed ports, generic editor and binding passed.");

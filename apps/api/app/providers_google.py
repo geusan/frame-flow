@@ -14,8 +14,8 @@ from google import genai
 from google.genai import types
 
 from .google_service_account import google_credentials_from_env, google_project_from_env
-from .model_catalog import model_properties
-from .providers import MODEL_REGISTRY, ProviderSubmission, model_id_for_alias
+from .model_catalog import ModelUnavailableError, model_properties
+from .providers import MODEL_REGISTRY, ProviderSubmission
 
 
 class GoogleProviderError(RuntimeError):
@@ -75,10 +75,15 @@ class GoogleProviderBase:
         )
 
     def exact_model(self, logical_model: str) -> str:
-        exact_model = model_id_for_alias(logical_model, gemini_api=bool(self.config.api_key))
-        if not exact_model or logical_model not in MODEL_REGISTRY:
-            raise GoogleProviderError(f"logical model is not registered: {logical_model}")
-        return exact_model
+        try:
+            row = MODEL_REGISTRY.lookup(logical_model, location=self.config.location)
+        except ModelUnavailableError as exc:
+            raise GoogleProviderError(str(exc)) from exc
+        except KeyError as exc:
+            raise GoogleProviderError(f"logical model is not registered: {logical_model}") from exc
+        if self.config.api_key:
+            return row.properties.get("gemini_api_model_id", row.exact_model_id)
+        return row.exact_model_id
 
 
 class GoogleTextProvider(GoogleProviderBase):

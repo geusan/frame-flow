@@ -228,7 +228,7 @@ class SqlAlchemyAdministrationOperations:
         return usage.get(alias, {"usage_count": 0, "recorded_cost_usd": 0.0, "last_used_at": None})
 
     def list_models(self) -> list[dict[str, Any]]:
-        from ...model_catalog import catalog_rows
+        from ...model_catalog import catalog_rows, unavailable_reason
         with self._session_factory() as db:
             usage = self._usage(db)
             settings = {key: get_provider_record(db, key) for key in PROVIDER_DEFINITIONS}
@@ -255,12 +255,14 @@ class SqlAlchemyAdministrationOperations:
                     configuration = config.get("project_id") or "Google Service Account is not configured"
                     if model.logical_alias == "google.video.omni":
                         continue  # Existing compatibility alias, hidden from new selections.
+                reason = unavailable_reason(model, region if setting and setting.enabled else None)
+                enabled = model.enabled and not reason
                 rows.append({
                     "logical_alias": model.logical_alias, "exact_model_id": model.exact_model_id,
                     "provider": label, "provider_key": key, "modality": model.modality,
                     "region": region, "configured": configured, "configuration": configuration,
-                    "enabled": model.enabled, "source": model.source,
-                    "status": "active" if model.enabled and configured else "disabled",
+                    "enabled": enabled, "source": model.source, "unavailable_reason": reason,
+                    "status": "active" if enabled and configured else "disabled",
                     **self._usage_for(usage, model.logical_alias),
                 })
             return rows
@@ -278,10 +280,13 @@ class SqlAlchemyAdministrationOperations:
 
     def set_model_enabled(self, alias: str, enabled: bool) -> dict[str, Any]:
         from ...database import ModelCatalogRecord
+        from ...model_catalog import unavailable_reason, vertex_location
         with self._session_factory() as db:
             row = db.get(ModelCatalogRecord, alias)
             if row is None:
                 raise AdministrationNotFoundError("Model alias was not found")
+            if enabled and (reason := unavailable_reason(row, vertex_location(db))):
+                raise AdministrationValidationError(reason)
             row.enabled = enabled
             audit(db, "model.enabled" if enabled else "model.disabled", alias, {})
             db.commit()

@@ -1,0 +1,4 @@
+interface:
+  display_name: "YouTube 게시 도우미"
+  short_description: "Frameflow 완성본 선별부터 채널별 업로드 준비와 게시 확인까지"
+  default_prompt: "$youtube-publisher 스킬로 호국소녀 완성본을 찾아 업로드 대기 폴더에 정리하고 제목과 설명을 준비해 줘."

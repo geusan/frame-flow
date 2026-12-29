@@ -58,6 +58,7 @@ export interface ModelRecord {
   provider: string;
   provider_key: string;
   enabled: boolean;
+  unavailable_reason?: string | null;
   source: string;
   modality: string;
   region: string;
@@ -281,6 +282,7 @@ export interface CharacterProfile {
   weight_kg?: number | null;
   shoulder_cm?: number | null;
   chest_cm?: number | null;
+  underbust_cm?: number | null;
   waist_cm?: number | null;
   hip_cm?: number | null;
   build?: string;
@@ -499,6 +501,7 @@ export interface NodeDefinitionRecord {
     provider: string;
     model_alias: string;
     model_families: string[];
+    single_attempt?: boolean;
     approval_schema?: Record<string, unknown>;
   };
   editor: { kind: "generic" | "legacy" | "custom"; ref?: string };
@@ -639,6 +642,17 @@ export interface CreateExperimentInput {
   parameters: Record<string, unknown>;
   inputs: Array<Record<string, unknown>>;
 }
+
+export type PoseFile = { artifact_id: string; url: string };
+export type PoseSettings = {
+  name: string; scene: string; preset: string; aspect: string;
+  projection: "perspective" | "orthographic"; framing: number[];
+};
+export type CharacterPoseRecord = {
+  id: string; character_id: string; created_at: string; provider: string;
+  document: PoseSettings & { pose: unknown; dimensions: Record<string, number>; width: number; height: number };
+  files: Record<"png" | "glb" | "blend", PoseFile>;
+};
 
 export interface UploadedArtifact {
   artifact_id: string;
@@ -904,6 +918,14 @@ export const frameflowApi = {
   setSkillEnabled: (skillId: string, enabled: boolean) => request<ProjectSkillRecord>(`/skills/${encodeURIComponent(skillId)}/installation?enabled=${String(enabled)}`, { method: "PUT" }),
   workspaceSummary: () => request<WorkspaceSummary>("/workspace/summary"),
   listCharacters: () => request<CharacterRecord[]>("/characters"),
+  listCharacterPoses: (id: string) => request<CharacterPoseRecord[]>(`/characters/${encodeURIComponent(id)}/poses`),
+  saveCharacterPose: (id: string, settings: PoseSettings, png: File, glb: File) => {
+    const body = new FormData();
+    body.set("settings", JSON.stringify(settings));
+    body.set("png", png);
+    body.set("glb", glb);
+    return request<CharacterPoseRecord>(`/characters/${encodeURIComponent(id)}/poses`, { method: "POST", body });
+  },
   editCharacterLibrary: (id: string, changes: Partial<CharacterLibrarySettings> & { profile_owner_id?: string }) => request<CharacterLibrarySettings>(`/characters/${encodeURIComponent(id)}/library`, { method: "PATCH", body: JSON.stringify(changes) }),
   startCharacterLoraTraining: (characterId: string, payload: { image_artifact_ids?: string[]; trigger_word: string; steps?: number; learning_rate?: number }) => request<CharacterLoraTrainingState>(`/characters/${characterId}/lora-training`, { method: "POST", body: JSON.stringify(payload) }),
   getCharacterLoraTraining: (characterId: string) => request<CharacterLoraTrainingState>(`/characters/${characterId}/lora-training`),

@@ -11,6 +11,7 @@ from .settings import router as settings_router
 from .skills import router as skills_router
 from .system import router as system_router
 from .workflows import router as workflows_router
+from .youtube import router as youtube_router
 
 __all__ = [
     "artifacts_router",
@@ -24,4 +25,5 @@ __all__ = [
     "skills_router",
     "system_router",
     "workflows_router",
+    "youtube_router",
 ]

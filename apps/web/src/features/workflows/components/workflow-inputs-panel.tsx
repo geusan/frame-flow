@@ -11,13 +11,22 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { bindingValue, outputReachability, renameWorkflowInput, workflowOutputOptions, workflowTargets } from "@/features/workflows/draft-contract";
 import type { StudioFlowNode } from "@/lib/canvas-model";
-import type { NodeDefinitionRecord } from "@/lib/api";
+import type { ModelRecord, NodeDefinitionRecord } from "@/lib/api";
+import { workflowModelOptions } from "@/lib/model-options";
 import { Switch } from "@/components/ui/switch";
 import type { WorkflowDraftContract, WorkflowInputDefinition } from "@/lib/api";
 
-function defaultEditor(input: WorkflowInputDefinition, fields: FieldSchema[], onChange: (value: unknown) => void) {
+function defaultEditor(input: WorkflowInputDefinition, fields: FieldSchema[], models: ModelRecord[], onChange: (value: unknown) => void) {
   const name = input.key;
   const label = `${input.label} 실행 기본값`;
+  if (input.type === "model_alias") {
+    const options = workflowModelOptions(input, models).filter(alias => fields.every(field => !field.enum || field.enum.includes(alias)));
+    const value = String(input.default ?? "");
+    return <NativeSelect aria-label={label} disabled={!options.length} value={options.includes(value) ? value : ""} onChange={event => onChange(event.target.value)}>
+      <option value="" disabled>{value && !options.includes(value) ? `${value} · 사용 불가` : options.length ? "미지정" : "사용 가능한 모델 없음"}</option>
+      {options.map(alias => <option key={alias} value={alias}>{alias}</option>)}
+    </NativeSelect>;
+  }
   if (input.type === "boolean") return <NativeSelect aria-label={label} value={String(input.default ?? "")} onChange={(event) => onChange(event.target.value === "true")}>
     <option value="" disabled>미지정</option><option value="true">켜짐</option><option value="false">꺼짐</option></NativeSelect>;
   if (input.options?.length) return <NativeSelect aria-label={label} value={String(input.default ?? "")}
@@ -36,12 +45,13 @@ function defaultEditor(input: WorkflowInputDefinition, fields: FieldSchema[], on
   return <StringField field={fields[0] ?? { type: "string" }} name={name} label={label} value={String(input.default ?? "")} onChange={onChange} />;
 }
 
-export function WorkflowInputsPanel({ open, contract, nodes, edges, definitions, onOpenChange, onChange }: {
+export function WorkflowInputsPanel({ open, contract, nodes, edges, definitions, models, onOpenChange, onChange }: {
   open: boolean;
   contract: WorkflowDraftContract;
   nodes: StudioFlowNode[];
   edges: Array<{ source: string; target: string }>;
   definitions: NodeDefinitionRecord[];
+  models: ModelRecord[];
   onOpenChange: (open: boolean) => void;
   onChange: (contract: WorkflowDraftContract) => void;
 }) {
@@ -77,7 +87,7 @@ export function WorkflowInputsPanel({ open, contract, nodes, edges, definitions,
           <label className="field-label"><span>Type</span><NativeSelect value={input.type} onChange={(event) => patchInput(index, { type: event.target.value as WorkflowInputDefinition["type"], default: undefined })}>{["prompt", "string", "integer", "number", "boolean", "enum", "artifact", "character", "model_alias"].map((type) => <option key={type} value={type}>{type}</option>)}</NativeSelect></label>
           <label className="field-label"><span className="flex items-center justify-between">Required <Switch checked={Boolean(input.required)} onCheckedChange={(required) => patchInput(index, required ? { required, default: undefined } : { required })} /></span></label>
           {!input.required && <div className="inspector-field mt-3"><span>실행 기본값</span>
-            {defaultEditor(input, fields, (value) => patchInput(index, { default: value }))}
+            {defaultEditor(input, fields, models, (value) => patchInput(index, { default: value }))}
             {error && <small role="alert" className="text-red-700">{error}</small>}
           </div>}
           {bindings.length > 0 && <div className="mt-2 rounded-md bg-[#f0f1ec] px-2 py-1.5 text-xs text-[#54584f]">
