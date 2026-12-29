@@ -10,7 +10,7 @@ import httpx
 from jsonschema import Draft202012Validator
 
 
-REGION_CONTRACTS = {("image.text_region", 1), ("image.place_region", 1)}
+REGION_CONTRACTS = {("image.text_region", 1), ("image.text_region", 2), ("image.place_region", 1)}
 
 
 def regions(document):

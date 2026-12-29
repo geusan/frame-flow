@@ -51,6 +51,18 @@ def draft():
     }
 
 
+def test_outline_only_supported_on_version_two(draft):
+    patch = {"headline": {"outline": 4}}
+    with pytest.raises(ValueError, match="additionalProperties"):
+        prepare(draft, DEFINITIONS, patch)
+    definition = json.loads(MANIFEST.with_name("image.text_region.v2.json").read_text())
+    node = draft["document"]["graph"]["nodes"][0]
+    node.update(contract_version=2, definition_digest="outline")
+    node["config"]["outline"] = 0
+    changed, _ = prepare(draft, [*DEFINITIONS, definition | {"definition_digest": "outline"}], patch)
+    assert changed == {"headline": ["outline"]}
+
+
 def test_patch_uses_revision_and_only_invalidates_changed_branch(draft):
     patch = {"support": {"visible": False, "content": "000-432"}}
     changed, payload = prepare(draft, DEFINITIONS, patch)
