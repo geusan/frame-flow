@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
+from .api.routers.projects import router as projects_router
 from .api.routers import (
     artifacts_router, canvases_router, fonts_router, formats_router, generation_router,
     references_router, runs_router, settings_router, skills_router, system_router,
@@ -81,6 +82,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(projects_router)
 app.include_router(artifacts_router)
 app.include_router(canvases_router)
 app.include_router(fonts_router)

@@ -466,3 +466,29 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+class DirectorProject(Timestamped, Base):
+    __tablename__ = "director_projects"
+    name: Mapped[str] = mapped_column(String(100))
+    prompt: Mapped[str] = mapped_column(Text)
+    model_alias: Mapped[str] = mapped_column(String(128))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    workflow_id: Mapped[str | None] = mapped_column(ForeignKey("workflow_definitions.id"))
+    references: Mapped[list] = mapped_column(JSON, default=list)
+    rules: Mapped[list] = mapped_column(JSON, default=list)
+    active_job_id: Mapped[str | None] = mapped_column(String(64))
+
+
+class DirectorJob(Timestamped, Base):
+    __tablename__ = "director_jobs"
+    __table_args__ = (UniqueConstraint("project_id", "request_id", name="uq_director_request"),)
+    project_id: Mapped[str] = mapped_column(ForeignKey("director_projects.id"), index=True)
+    request_id: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(32))
+    order: Mapped[dict] = mapped_column(JSON)
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    episodes: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
