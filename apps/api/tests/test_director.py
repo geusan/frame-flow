@@ -1,3 +1,4 @@
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -145,6 +146,24 @@ def project(client):
 def test_production_feedback_and_reuse(client, tmp_path, monkeypatch):
     paths = [tmp_path / "a.mp4", tmp_path / "b.mp4"]
     clips = [upload_video(client, path, i == 0) for i, path in enumerate(paths)]
+    new_movie = tmp_path / "c.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "smptebars=s=180x320:r=24:d=1.5",
+            str(new_movie),
+        ],
+        check=True,
+    )
+    new_source = client.post(
+        "/artifacts/upload",
+        files={"file": ("c.mp4", new_movie.read_bytes(), "video/mp4")},
+    ).json()["artifact_id"]
     with SessionLocal() as db:
         proxy = create_artifact(
             db,
@@ -164,7 +183,8 @@ def test_production_feedback_and_reuse(client, tmp_path, monkeypatch):
             return Format(prompt="반전이 있는 릴스"), [1500], "ref"
         if kind == "revise":
             assert media[0][2] == (500, 1000)
-            return correction(), [1000], "edit"
+            assert media[1][1].id == proxy.id
+            return correction(), [1000, 1500], "edit"
         if kind == "replan":
             assert [m[1].id for m in media] == clips
             assert context["episode"]["scenes"][0]["source"] == 0
@@ -189,6 +209,15 @@ def test_production_feedback_and_reuse(client, tmp_path, monkeypatch):
         rules = [r["id"] for r in context["examples"]]
         if rules:
             assert "검은 테두리" in context["format"]
+            assert [m[1].id for m in media] == [new_source]
+            changed = episode(
+                scene(end=800), scene(0, "reveal", 800, 1400, rules=rules)
+            )
+            return (
+                Slate(episodes=[changed], summary="different source"),
+                [1500],
+                "second",
+            )
         first = episode(
             scene(),
             scene(1, "reveal", rules=rules, look=LOOK),
@@ -238,12 +267,16 @@ def test_production_feedback_and_reuse(client, tmp_path, monkeypatch):
     assert (
         client.post(other + "/revise", json=edit | {"revision": 1}).status_code == 404
     )
-    assert client.post(path + "/revise", json=edit).status_code == 202
+    assert (
+        client.post(path + "/revise", json=edit | {"reference": "ref_test"}).status_code
+        == 202
+    )
     fixed = wait(client, path)["episodes"][0]
     assert fixed["artifact_id"] != e["artifact_id"]
     assert fixed["version"] == e["version"]
     result = client.get(path).json()
     rule = result["rules"][0]
+    assert rule["reference"] == "ref_test"
     assert rule["source_run"] == e["run_id"] and rule["state"] == "candidate"
     assert result["jobs"][1]["episodes"][0]["plan"]["scenes"][1]["look"]["outline"] == 2
     assert client.get(other).json()["rules"] == []
@@ -255,11 +288,14 @@ def test_production_feedback_and_reuse(client, tmp_path, monkeypatch):
     )
     assert (
         client.post(
-            path + "/produce", json=payload | {"request_id": "d", "revision": 3}
+            path + "/produce",
+            json={"materials": [new_source], "request_id": "d", "revision": 3},
         ).status_code
         == 202
     )
     next_job = wait(client, path)
+    assert next_job["episodes"][0]["version"] == e["version"]
+    assert next_job["episodes"][0]["plan"]["scenes"][0]["look"]["outline"] == 2
     assert next_job["episodes"][0]["plan"]["scenes"][1]["rules"] == [rule["id"]]
     assert next_job["episodes"][0]["plan"]["scenes"][1]["look"]["outline"] == 8
     assert len(client.get("/workflows").json()) == 1
@@ -320,24 +356,43 @@ def test_bad_material_and_paid_failure(client, tmp_path, monkeypatch):
     assert "private-provider-information" not in str(data)
 
 
-def test_visual_input_and_metered_response(client, tmp_path, monkeypatch):
+@pytest.mark.parametrize("sound", [False, True])
+def test_visual_input_and_metered_response(client, tmp_path, monkeypatch, sound):
     from sqlalchemy import select
 
     from app.database import ArtifactRecord, ProviderCostRecord
 
     path = project(client)
-    aid = upload_video(client, tmp_path / "clip.mp4", False)
+    aid = upload_video(client, tmp_path / "clip.mp4", sound)
+
+    def transcribe(**kwargs):
+        assert kwargs["file"][1].startswith(b"RIFF")
+        return SimpleNamespace(
+            _request_id="req-speech",
+            language="ko",
+            segments=[SimpleNamespace(start=0.1, end=0.8, text="첫 단서")],
+        )
 
     def respond(**kwargs):
         assert kwargs["store"] is False and kwargs["text"]["format"]["strict"]
         assert any(p["type"] == "input_image" for p in kwargs["input"][0]["content"])
+        assert (
+            any(
+                '[100, 800, "첫 단서"]' in p.get("text", "")
+                for p in kwargs["input"][0]["content"]
+            )
+            == sound
+        )
         return SimpleNamespace(
             id="req-director",
             output_text='{"episodes":[],"summary":"no story"}',
             usage=None,
         )
 
-    fake = SimpleNamespace(responses=SimpleNamespace(create=respond))
+    fake = SimpleNamespace(
+        responses=SimpleNamespace(create=respond),
+        audio=SimpleNamespace(transcriptions=SimpleNamespace(create=transcribe)),
+    )
     monkeypatch.setattr(
         intelligence,
         "OpenAIGenerationServices",
@@ -351,9 +406,17 @@ def test_visual_input_and_metered_response(client, tmp_path, monkeypatch):
     job = wait(client, path)
     assert not job["episodes"] and job["summary"] == "no story"
     with SessionLocal() as db:
-        receipt = db.scalar(
+        receipts = db.scalars(
             select(ProviderCostRecord).where(ProviderCostRecord.run_id == job["id"])
+        ).all()
+        assert {r.provider_request_id for r in receipts} == (
+            {"req-speech", "req-director"} if sound else {"req-director"}
         )
-        assert receipt.provider_request_id == "req-director"
-        assert receipt.amount_usd is None
+        assert job["cost"]["call_count"] == len(receipts)
+        assert (
+            next(
+                r for r in receipts if r.provider_request_id == "req-director"
+            ).amount_usd
+            is None
+        )
         assert db.get(ArtifactRecord, aid)
