@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   Boxes,
+  Clapperboard,
   ChevronDown,
   CircleHelp,
   Film,
@@ -44,6 +45,7 @@ interface NavigationItem {
 }
 
 const workspaceNavigation: NavigationItem[] = [
+  { href: "/projects", label: "Projects", icon: Clapperboard },
   { href: "/workflows", label: "Workflows", icon: Workflow, count: "workflows" },
   { href: "/canvases", label: "Canvases", icon: PanelsTopLeft, count: "canvases" },
   { href: "/characters", label: "Characters", icon: ContactRound, count: "characters" },
@@ -66,6 +68,7 @@ const settingsNavigation: NavigationItem[] = [
 ];
 
 function isActive(pathname: string, href: string): boolean {
+  if (href === "/projects") return pathname === href || pathname.startsWith("/projects/");
   if (href === "/workflows") return pathname === href || pathname.startsWith("/workflows/");
   if (href === "/canvases") return pathname === href || pathname.startsWith("/canvases/");
   if (href.startsWith("/asset/")) return pathname === href || pathname.startsWith(`${href}/`);
@@ -168,8 +171,9 @@ export function StudioSidebar({ pathname, workspace, canvases }: { pathname: str
         <span className="px-2.5 pb-[7px] pt-[5px] text-[length:var(--text-sm)] font-bold uppercase tracking-[.1em] text-[#777b73] max-[980px]:hidden">Workspace</span>
         <SidebarNavItem item={workspaceNavigation[0]} pathname={pathname} workspace={workspace} />
         <SidebarNavItem item={workspaceNavigation[1]} pathname={pathname} workspace={workspace} />
+        <SidebarNavItem item={workspaceNavigation[2]} pathname={pathname} workspace={workspace} />
         <SidebarCanvasLinks canvases={canvases} pathname={pathname} />
-        {workspaceNavigation.slice(2).map((item) => <SidebarNavItem key={item.href} item={item} pathname={pathname} workspace={workspace} />)}
+        {workspaceNavigation.slice(3).map((item) => <SidebarNavItem key={item.href} item={item} pathname={pathname} workspace={workspace} />)}
         <span className="mt-3.5 px-2.5 pb-[7px] pt-[5px] text-[length:var(--text-sm)] font-bold uppercase tracking-[.1em] text-[#777b73] max-[980px]:hidden">Configure</span>
         {settingsNavigation.map((item) => <SidebarNavItem key={item.href} item={item} pathname={pathname} workspace={workspace} />)}
       </nav>
