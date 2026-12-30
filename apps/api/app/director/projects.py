@@ -3,7 +3,8 @@
 import asyncio
 from datetime import UTC, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import load_only, selectinload
 
 from ..billing import request_cost_scope, run_cost_owner, summarize_receipts
@@ -21,6 +22,7 @@ from ..model_catalog import execution_model
 from ..service import new_id
 from ..workflow_runtime_service import start_published_workflow_run
 from . import intelligence
+from .chat import Chat, ChatProduction, conversation, import_links
 from .story import (
     DirectionError,
     Episode,
@@ -78,12 +80,14 @@ def create(settings):
 
 def list_projects():
     with SessionLocal() as db:
-        return [
-            _header(p)
-            for p in db.scalars(
-                select(DirectorProject).order_by(DirectorProject.created_at.desc())
-            )
-        ]
+        latest = (
+            select(func.max(DirectorJob.created_at))
+            .where(DirectorJob.project_id == DirectorProject.id)
+            .scalar_subquery()
+        )
+        updated = func.coalesce(latest, DirectorProject.created_at)
+        rows = db.execute(select(DirectorProject, updated).order_by(updated.desc()))
+        return [{**_header(p), "last_activity": date} for p, date in rows]
 
 
 def _claim(db, key, revision, job_id=None):
@@ -320,12 +324,35 @@ def _media(db, key, order):
     return media, previous
 
 
-ORDERS = {"learn": Learn, "produce": Produce, "revise": Revise, "replan": Replan}
+ORDERS = {
+    "chat": Chat,
+    "learn": Learn,
+    "produce": Produce,
+    "revise": Revise,
+    "replan": Replan,
+}
 
 
 def submit(key, kind, order):
     with SessionLocal() as db:
-        project = _project(db, key)
+        if isinstance(order, Chat) and not order.project_id:
+            project = db.get(DirectorProject, key)
+            if not project:
+                project = DirectorProject(
+                    id=key,
+                    name=" ".join(order.message().split())[:52] or "새 영상 프로젝트",
+                    prompt="",
+                    model_alias=order.model_alias or "openai.text.quality",
+                )
+                db.add(project)
+                try:
+                    db.flush()
+                except IntegrityError:
+                    # The same initial request may have committed on another worker.
+                    db.rollback()
+                    project = _project(db, key)
+        else:
+            project = _project(db, key)
         previous = db.scalar(
             select(DirectorJob).where(
                 DirectorJob.project_id == key,
@@ -336,7 +363,11 @@ def submit(key, kind, order):
             if previous.kind != kind or previous.order != order.model_dump():
                 raise Conflict("같은 요청 번호로 다른 내용을 제출할 수 없습니다.")
             return previous.id, False
-        _media(db, key, order)
+        if isinstance(order, Chat):
+            for aid in order.materials:
+                _source(db, aid)
+        else:
+            _media(db, key, order)
         model = _models(db, project.model_alias)
         job_id = new_id("edit")
         _claim(db, key, order.revision, job_id)
@@ -379,11 +410,35 @@ def _report(job_id, text):
         db.commit()
 
 
-def _plan(job_id):
+def _plan(job_id, importers):
     with SessionLocal() as db:
         job = db.get(DirectorJob, job_id)
         order = ORDERS[job.kind].model_validate(job.order)
-        media, previous = _media(db, job.project_id, order)
+        db.expunge(job)
+    kind = job.kind
+    if isinstance(order, Chat):
+        sources, refs = import_links(
+            order, *importers, lambda msg: _report(job_id, msg)
+        )
+        if sources:
+            kind = "chat_produce"
+    with SessionLocal() as db:
+        if isinstance(order, Chat):
+            media = []
+            if sources:
+                media, _ = _media(
+                    db,
+                    job.project_id,
+                    Produce(
+                        materials=sources,
+                        request_id=order.request_id,
+                        revision=order.revision,
+                    ),
+                )
+            media.extend(("reference", _reference(db, ref), None) for ref in refs)
+            previous = {"materials": sources, "references": refs}
+        else:
+            media, previous = _media(db, job.project_id, order)
         examples = [
             {"role": r["role"], "changes": r["changes"], "id": r["id"]}
             for r in job.snapshot["rules"]
@@ -394,7 +449,21 @@ def _plan(job_id):
             context = {"format": job.snapshot["base_prompt"]}
         if isinstance(order, Produce):
             context.update(limit=order.limit, brief=order.brief)
-        if previous:
+        if isinstance(order, Chat):
+            context = {
+                "format": job.snapshot["base_prompt"],
+                "conversation": conversation(_jobs(db, job.project_id)),
+                "message": order.message(),
+            }
+            if sources:
+                context.update(
+                    limit=order.limit,
+                    brief=order.message(),
+                    material_count=len(sources),
+                    feedback_rules=format_prompt("", job.snapshot["rules"]),
+                    examples=examples,
+                )
+        elif previous:
             context.update(
                 episode=previous["plan"],
                 feedback=order.feedback,
@@ -403,7 +472,7 @@ def _plan(job_id):
         db.expunge_all()
     with request_cost_scope(), run_cost_owner(job.id, job.id):
         decision, durations, response = intelligence.decide(
-            job.kind,
+            kind,
             job.snapshot["model"],
             context,
             media,
@@ -430,6 +499,29 @@ def _edition(episode, materials, rules):
 
 def _apply(project, job, order, decision, previous, durations):
     rules = job.snapshot["rules"]
+    if isinstance(order, Chat):
+        materials = previous["materials"]
+        episodes = decision.episodes if isinstance(decision, ChatProduction) else []
+        validate_slate(
+            Slate(episodes=episodes, summary=decision.reply[:800]),
+            durations[: len(materials)],
+            order.limit,
+            rules,
+        )
+        if not order.project_id:
+            project.name = decision.title
+        project.prompt = decision.prompt
+        project.references = list(
+            dict.fromkeys([*project.references, *previous["references"]])
+        )
+        project.revision += 1
+        job.snapshot = {
+            **job.snapshot,
+            "chat_inputs": previous,
+            "result_prompt": decision.prompt,
+        }
+        job.summary = decision.reply
+        return [_edition(episode, materials, rules) for episode in episodes], None
     if isinstance(order, Learn):
         project.references = list(
             dict.fromkeys([*project.references, *order.references])
@@ -482,11 +574,11 @@ def _apply(project, job, order, decision, previous, durations):
     return [(episode, previous["materials"], fonts)], rule
 
 
-async def process(job_id):
+async def process(job_id, importers=None):
     """Never automatically resubmit an ambiguous paid call. Keep any runs already scheduled."""
     try:
         order, decision, previous, durations, response = await asyncio.to_thread(
-            _plan, job_id
+            _plan, job_id, importers
         )
         with SessionLocal() as db:
             job = db.get(DirectorJob, job_id)

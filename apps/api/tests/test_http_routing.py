@@ -69,6 +69,7 @@ RUN_OPERATIONS = {
 }
 
 PROJECT_OPERATIONS = {
+    ("POST", "/projects/chat"),
     ("GET", "/projects"),
     ("POST", "/projects"),
     ("GET", "/projects/{key}"),

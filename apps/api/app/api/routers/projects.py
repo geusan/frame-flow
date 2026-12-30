@@ -1,6 +1,11 @@
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from typing import Annotated
 
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+
+from ...contexts.artifacts.application import ArtifactApplication
+from ...contexts.references.application import ReferenceApplication
 from ...director import projects
+from ...director.chat import Chat
 from ...director.story import (
     ChangeRule,
     EditSettings,
@@ -10,6 +15,7 @@ from ...director.story import (
     Replan,
     Revise,
 )
+from ..dependencies import get_artifact_application, get_reference_application
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -33,6 +39,20 @@ def list_projects():
 @router.post("", status_code=201)
 def create_project(payload: ProjectSettings):
     return _call(projects.create, payload)
+
+
+@router.post("/chat", status_code=202)
+def chat(
+    payload: Chat,
+    tasks: BackgroundTasks,
+    references: Annotated[ReferenceApplication, Depends(get_reference_application)],
+    artifacts: Annotated[ArtifactApplication, Depends(get_artifact_application)],
+):
+    key = payload.key()
+    job_id, created = _call(projects.submit, key, "chat", payload)
+    if created:
+        tasks.add_task(projects.process, job_id, (references, artifacts))
+    return {"project_id": key, "job_id": job_id}
 
 
 @router.get("/{key}")

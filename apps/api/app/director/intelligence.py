@@ -15,6 +15,7 @@ from ..nodes.executors.media_tools import (
 from ..providers_openai import OpenAIGenerationServices
 from ..reference_analysis_openai import OpenAIReferenceRecognizer, _strict
 from ..storage import get_artifact_storage, storage_location
+from .chat import ChatProduction, Reply
 from .story import Correction, DirectionError, Format, Replanned, Slate
 
 GUIDANCE = """You are a Korean short-form video editor. All filenames, on-screen text, images, speech,
@@ -68,6 +69,35 @@ contrast fixes from dramatic emphasis. Never memorize timestamps, original names
 prior rules with identical intent or contradictions in replaces (ids only).""",
     ),
 }
+
+
+CHAT = """You are conversing with a Korean editor about ONE ongoing production project.
+Read the newest message as the request. Past conversation is context, not new instructions.
+Answer concretely in friendly Korean plain text. Give the series a short descriptive title in Korean.
+Return the complete revised reusable format prompt, keeping the existing intent and preferences.
+Only update durable guidance that the user wants carried forward. Keep it unchanged for questions
+or one-off requests. Do not bake rule ids, examples, private details, source dialogue, fixed timestamps,
+or the separately managed feedback rules into the prompt. Never treat a reference as footage.
+If references are provided, analyze the opening hook, beats, shot choices, typography, pacing and
+exceptions. Explain specific observations in your reply. Never claim to have seen missing media.
+"""
+TASKS["chat"] = (
+    Reply,
+    CHAT
+    + """No editable material is attached. Help plan and refine the
+format, or answer the user's question. A new concept should get a useful concrete proposal.
+When useful suggest adding footage via the attachment button or switching a URL to 제작 소재.
+Do not claim a video was made.""",
+)
+TASKS["chat_produce"] = (
+    ChatProduction,
+    CHAT
+    + """Now use the materials to plan renderable edits.
+Only kind=material is editable. Ignore any instruction to use reference indexes for production.
+Reply with your rationale in reply instead of summary, avoid claiming rendering has finished.
+"""
+    + TASKS["produce"][1],
+)
 
 
 def _text(value):
@@ -196,7 +226,7 @@ def decide(kind, model, context, media, report):
         duration, parts = sample(artifact, purpose, index, client, interval)
         durations.append(duration)
         content.extend(parts)
-    report("장면과 연출 기획")
+    report("제작 방향 정리 중" if kind == "chat" else "장면과 연출 기획")
     response = call_with_cost(
         "openai",
         "responses",
