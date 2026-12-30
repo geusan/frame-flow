@@ -29,7 +29,10 @@ const episode = z.object({
   materials: z.array(z.string()),
   plan: z.object({ title: z.string(), angle: z.string(), scenes: z.array(scene).min(1) }),
 });
+export const videoLink = z.object({ url: z.string(), role: z.enum(["reference", "material"]) });
+export type VideoLink = z.infer<typeof videoLink>;
 export const projectHeader = z.object({
+  last_activity: z.string().optional(),
   id: z.string(),
   name: z.string(),
   revision: z.number(),
@@ -40,19 +43,29 @@ export const projectHeader = z.object({
 });
 const job = z.object({
   id: z.string(),
-  kind: z.enum(["learn", "produce", "revise", "replan"]),
+  kind: z.enum(["learn", "produce", "revise", "replan", "chat"]),
   state: z.enum(["ready", "failed", "planning"]),
   stale: z.boolean(),
   summary: z.string(),
   created_at: z.string(),
   episodes: z.array(episode),
   order: z.object({
+    text: z.string().optional(),
+    limit: z.number().int().optional(),
+    materials: z.array(z.string()).optional(),
+    links: z.array(videoLink).optional(),
     feedback: z.string().optional(),
     run_id: z.string().optional(),
     brief: z.string().optional(),
   }),
   cost: z.object({ amount_usd: z.string().nullable(), call_count: z.number() }),
-  snapshot: z.object({ revision: z.number(), model: z.string(), format_prompt: z.string() }),
+  snapshot: z.object({
+    revision: z.number(),
+    model: z.string(),
+    format_prompt: z.string(),
+    result_prompt: z.string().optional(),
+    chat_inputs: z.object({ materials: z.array(z.string()), references: z.array(z.string()) }).optional(),
+  }),
 });
 export const project = projectHeader.extend({
   format_prompt: z.string(),

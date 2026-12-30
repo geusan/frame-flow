@@ -139,7 +139,7 @@ function SidebarCanvasLinks({ canvases, pathname }: { canvases: CanvasDocument[]
 export function StudioSidebar({ pathname, workspace, canvases }: { pathname: string; workspace: WorkspaceSummary | null; canvases: CanvasDocument[] }) {
   return (
     <aside className="sticky top-0 z-20 flex h-screen flex-col bg-[#1e201d] px-3 pb-3 pt-[18px] text-[#f7f7f3] max-[980px]:px-2.5">
-      <Link className="flex h-9 items-center gap-[9px] px-2 text-inherit no-underline max-[980px]:justify-center max-[980px]:px-0" href="/workflows" aria-label="Frameflow home">
+      <Link className="flex h-9 items-center gap-[9px] px-2 text-inherit no-underline max-[980px]:justify-center max-[980px]:px-0" href="/projects" aria-label="Frameflow home">
         <span className="grid size-[25px] place-items-center rounded-[8px_8px_8px_3px] bg-[var(--lime)] text-[#1d1e1a]"><Sparkles size={17} strokeWidth={2.4} /></span>
         <span className="font-[var(--font-manrope)] text-[length:var(--text-xl)] font-bold leading-none tracking-[-.04em] max-[980px]:hidden">frameflow</span>
       </Link>

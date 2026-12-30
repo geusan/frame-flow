@@ -1,3 +1,4 @@
+import type { Message } from "./chat";
 import { z } from "zod";
 import { API_BASE, frameflowApi, request } from "@/lib/api";
 import { project, projectHeader, type Header, type Order, type Settings, type RuleState } from "./story";
@@ -7,7 +8,10 @@ const json = (data: unknown, method = "POST") => ({ method, body: JSON.stringify
 
 export const director = {
   list: async (signal: AbortSignal) => projectHeader.array().parse(await request("/projects", { signal })),
-  create: async (data: Settings) => projectHeader.parse(await request("/projects", json(data))),
+  chat: async (data: Message) =>
+    z
+      .object({ project_id: z.string(), job_id: z.string() })
+      .parse(await request("/projects/chat", json(data))),
   detail: async (id: string, signal: AbortSignal) => project.parse(await request(endpoint(id), { signal })),
   save: async (p: Header, data: Settings) =>
     projectHeader.parse(await request(endpoint(p.id), json({ ...data, revision: p.revision }, "PATCH"))),

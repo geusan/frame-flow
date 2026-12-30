@@ -20,7 +20,7 @@
     "test:canvas-inspector": "node --experimental-strip-types scripts/test-canvas-inspector.mjs",
     "test:workflow-contract": "node --experimental-strip-types scripts/test-workflow-contract.mjs",
     "test:workflow-runner": "node --experimental-strip-types scripts/test-workflow-runner.mjs",
-    "test:director": "node --experimental-strip-types scripts/test-director.mjs",
+    "test:director": "node --experimental-strip-types --test scripts/test-director.mjs scripts/director-chat.test.mjs",
     "test:artifact-source": "node --experimental-strip-types scripts/test-artifact-source.mjs",
     "test:character-library": "node --experimental-strip-types scripts/test-character-library.mjs",
     "test:cost": "node --experimental-strip-types scripts/test-cost.mjs",

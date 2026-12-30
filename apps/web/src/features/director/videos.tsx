@@ -209,7 +209,13 @@ function Review({ studio, item, select }: { studio: Studio; item: Episode; selec
   );
 }
 
-const action = { produce: "자동 제작", learn: "포맷 학습", revise: "구간 수정", replan: "구성 변경" };
+const action = {
+  chat: "대화",
+  produce: "자동 제작",
+  learn: "포맷 학습",
+  revise: "구간 수정",
+  replan: "구성 변경",
+};
 
 function History({ job, select, selected }: { job: Job; select: (id: string) => void; selected: string }) {
   return (

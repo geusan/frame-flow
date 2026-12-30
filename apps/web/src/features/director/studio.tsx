@@ -1,17 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Conversation } from "./chat-view";
 import {
   ArrowLeft,
-  ArrowUpRight,
+  MessageCircle,
   Brain,
   Clapperboard,
   FileVideo,
   Film,
   Link2,
-  Plus,
   RefreshCw,
   UploadCloud,
   X,
@@ -24,7 +23,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { useModelRegistry } from "@/lib/use-model-registry";
 import { director } from "./client";
 import { roleNames, time, type Header, type Settings, type RuleState } from "./story";
-import { useProject, message, type Choice, type Studio } from "./use-project";
+import { useProject, type Choice, type Studio } from "./use-project";
 import { Productions } from "./videos";
 import "./studio.css";
 
@@ -33,7 +32,7 @@ function FormatForm({
   disabled,
   save,
 }: {
-  initial?: Header;
+  initial: Header;
   disabled: boolean;
   save: (settings: Settings) => void;
 }) {
@@ -41,10 +40,10 @@ function FormatForm({
   const options = models.filter(
     (m) => m.enabled && !m.unavailable_reason && /^openai\.(text|chat)\./.test(m.logical_alias),
   );
-  const [name, setName] = useState(initial?.name ?? "");
-  const [alias, setAlias] = useState(initial?.model_alias ?? "");
+  const [name, setName] = useState(initial.name ?? "");
+  const [alias, setAlias] = useState(initial.model_alias ?? "");
   const [prompt, setPrompt] = useState(
-    initial?.prompt ?? "핵심 장면으로 호기심을 유발하고, 맥락을 보존하며 결말을 보여준다.",
+    initial.prompt ?? "핵심 장면으로 호기심을 유발하고, 맥락을 보존하며 결말을 보여준다.",
   );
   const model =
     alias ||
@@ -59,7 +58,7 @@ function FormatForm({
         save({ name: name.trim(), prompt, model_alias: model });
       }}
     >
-      <h3>{initial ? "기본 제작 지침" : "새 프로젝트"}</h3>
+      <h3>기본 제작 지침</h3>
       <label>
         프로젝트 이름
         <Input
@@ -72,12 +71,7 @@ function FormatForm({
       </label>
       <label>
         영상 포맷 프롬프트
-        <Textarea
-          rows={initial ? 10 : 4}
-          maxLength={6000}
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-        />
+        <Textarea rows={10} maxLength={6000} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
       </label>
       <label>
         기획 모델
@@ -99,85 +93,9 @@ function FormatForm({
         className="director-primary"
         disabled={disabled || !name.trim() || !options.some((m) => m.logical_alias === model)}
       >
-        {initial ? (
-          "변경 사항 저장"
-        ) : (
-          <>
-            <Plus size={16} />
-            프로젝트 만들기
-          </>
-        )}
+        변경 사항 저장
       </Button>
     </form>
-  );
-}
-
-export function ProjectIndex() {
-  const router = useRouter();
-  const [items, setItems] = useState<Header[]>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    director
-      .list(controller.signal)
-      .then(setItems)
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(message(e));
-      });
-    return () => controller.abort();
-  }, []);
-  async function create(data: Settings) {
-    setBusy(true);
-    setError("");
-    try {
-      const item = await director.create(data);
-      router.push("/projects/" + item.id);
-    } catch (e) {
-      setError(message(e));
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="view-page director">
-      <div className="director-inner">
-        <PageHeader
-          title="제작 프로젝트"
-          description="같은 포맷으로 만들 영상과 제작 경험을 한곳에 모으세요."
-        />
-        {error && <p role="alert">{error}</p>}
-        <div className="director-grid">
-          <FormatForm disabled={busy} save={create} />
-          <section className="director-block">
-            <h3>
-              내 프로젝트 <small>{items?.length}</small>
-            </h3>
-            {!items && !error && <p role="status">프로젝트를 불러오는 중…</p>}
-            {items?.map((item) => (
-              <Link className="director-row" key={item.id} href={"/projects/" + item.id}>
-                <Clapperboard size={20} />
-                <div>
-                  <strong>{item.name}</strong>
-                  <p className="line-clamp-2">{item.prompt}</p>
-                </div>
-                <small>{item.active_job_id ? "분석 중" : "v" + item.revision}</small>
-                <ArrowUpRight size={17} />
-              </Link>
-            ))}
-            {items?.length === 0 && (
-              <div className="director-empty">
-                <Film size={30} />
-                <strong>시리즈의 첫 영상을 만들어 보세요</strong>
-                <p>
-                  프로젝트를 만든 뒤 레퍼런스 URL로 연출을 배우거나 바로 소재를 넣을 수 있어요. 완성본에서
-                  구간을 선택해 남긴 피드백은 다음 편에 활용됩니다.
-                </p>
-              </div>
-            )}
-          </section>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -469,7 +387,7 @@ function Memory({ studio, open }: { studio: Studio; open: (id: string) => void }
 
 export function ProjectStudio({ id }: { id: string }) {
   const state = useProject(director, id);
-  const [tab, setTab] = useState("videos");
+  const [tab, setTab] = useState("chat");
   const [selected, select] = useState("");
   const { value, error, refresh, busy } = state;
   if (!value)
@@ -487,11 +405,10 @@ export function ProjectStudio({ id }: { id: string }) {
   const studio = { ...state, value };
   const current = value.jobs.find((j) => j.id === value.active_job_id);
   return (
-    <div className="view-page director">
+    <div className={tab === "chat" ? "view-page director chat-active" : "view-page director"}>
       <div className="director-inner">
         <Link className="director-back" href="/projects">
-          <ArrowLeft size={14} />
-          프로젝트 목록
+          <ArrowLeft size={14} />새 대화 · 프로젝트 목록
         </Link>
         <PageHeader
           title={value.name}
@@ -507,17 +424,22 @@ export function ProjectStudio({ id }: { id: string }) {
           actions={
             <Button
               variant="secondary"
+              aria-label="새로고침"
               onClick={() => {
                 void state.reload();
                 void state.loadAssets();
               }}
             >
               <RefreshCw size={14} />
-              새로고침
+              <span>새로고침</span>
             </Button>
           }
         />
         <nav className="director-nav">
+          <button aria-pressed={tab === "chat"} onClick={() => setTab("chat")}>
+            <MessageCircle size={17} />
+            대화
+          </button>
           <button aria-pressed={tab === "videos"} onClick={() => setTab("videos")}>
             <Film size={17} />
             영상 제작
@@ -527,11 +449,13 @@ export function ProjectStudio({ id }: { id: string }) {
             Brain · 제작 지침
           </button>
         </nav>
-        <p className="director-notice">
-          학습·기획·수정 시 영상의 샘플 화면과 분석에 필요한 음성을 OpenAI에 전송합니다. 모델 사용료가
-          발생합니다.
-        </p>
-        {(busy || current) && (
+        {tab !== "chat" && (
+          <p className="director-notice">
+            학습·기획·수정 시 영상의 샘플 화면과 분석에 필요한 음성을 OpenAI에 전송합니다. 모델 사용료가
+            발생합니다.
+          </p>
+        )}
+        {(busy || current) && (tab !== "chat" || current?.stale) && (
           <div role="status" className="director-progress">
             {current?.summary || "요청을 처리하고 있습니다…"}
             {current?.stale && (
@@ -545,6 +469,14 @@ export function ProjectStudio({ id }: { id: string }) {
           </div>
         )}
         {error && <p role="alert">{error}</p>}
+        <Conversation
+          studio={studio}
+          active={tab === "chat"}
+          open={(run) => {
+            select(run);
+            setTab("videos");
+          }}
+        />
         {tab === "brain" && (
           <Memory
             studio={studio}
